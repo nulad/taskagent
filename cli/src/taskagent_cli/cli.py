@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
+from typing import TypeVar
 
 import click
 
@@ -66,7 +68,10 @@ def login(server: str, key: str | None) -> None:
     click.echo("Logged in successfully.", err=True)
 
 
-def format_option(default: str = "json") -> click.Option:
+F = TypeVar("F", bound=Callable[..., object])
+
+
+def format_option(default: str = "json") -> Callable[[F], F]:
     """Reusable Click option for output format."""
     return click.option(
         "--format",

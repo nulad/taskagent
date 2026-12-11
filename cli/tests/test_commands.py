@@ -138,7 +138,12 @@ def test_projects_list_human_format() -> None:
     with patch("taskagent_cli.api.TaskAgentClient") as mock_client_cls:
         mock_client = mock_client_cls.return_value
         mock_client.request.return_value = [
-            {"id": "550e8400-e29b-41d4-a716-446655440000", "name": "Project 1", "created_at": "", "updated_at": ""}
+            {
+                "id": "550e8400-e29b-41d4-a716-446655440000",
+                "name": "Project 1",
+                "created_at": "",
+                "updated_at": "",
+            }
         ]
 
         with patch("taskagent_cli.config.load_config") as mock_load:
@@ -177,7 +182,9 @@ def test_projects_show_human_format() -> None:
             )
             mock_load.return_value = mock_config
 
-            result = runner.invoke(main, ["projects", "show", "proj-1", "--format", "human"])
+            result = runner.invoke(
+                main, ["projects", "show", "proj-1", "--format", "human"]
+            )
             assert result.exit_code == 0
             assert "Project 1" in result.output
             assert "550e8400-e29b-41d4-a716-446655440000" in result.output
@@ -189,7 +196,13 @@ def test_task_list_human_format() -> None:
     with patch("taskagent_cli.api.TaskAgentClient") as mock_client_cls:
         mock_client = mock_client_cls.return_value
         mock_client.request.return_value = [
-            {"id": "550e8400-e29b-41d4-a716-446655440000", "title": "Task 1", "status": "todo", "project_id": "p1", "updated_at": ""}
+            {
+                "id": "550e8400-e29b-41d4-a716-446655440000",
+                "title": "Task 1",
+                "status": "todo",
+                "project_id": "p1",
+                "updated_at": "",
+            }
         ]
 
         with patch("taskagent_cli.config.load_config") as mock_load:
@@ -242,7 +255,12 @@ def test_whoami_human_format() -> None:
     with patch("taskagent_cli.api.TaskAgentClient") as mock_client_cls:
         mock_client = mock_client_cls.return_value
         mock_client.request.return_value = [
-            {"id": 1, "label": "my-key", "user_name": "alice", "created_at": "2024-01-01T00:00:00Z"}
+            {
+                "id": 1,
+                "label": "my-key",
+                "user_name": "alice",
+                "created_at": "2024-01-01T00:00:00Z",
+            }
         ]
 
         with patch("taskagent_cli.config.load_config") as mock_load:

@@ -2,8 +2,6 @@
 
 from unittest.mock import patch
 
-import pytest
-
 from taskagent_cli.format import (
     color_enabled,
     render_auth_key_detail,
@@ -54,7 +52,12 @@ class TestRenderProjectTable:
 
     def test_truncates_id(self) -> None:
         projects = [
-            {"id": "550e8400-e29b-41d4-a716-446655440000", "name": "P", "created_at": "", "updated_at": ""}
+            {
+                "id": "550e8400-e29b-41d4-a716-446655440000",
+                "name": "P",
+                "created_at": "",
+                "updated_at": "",
+            }
         ]
         result = render_project_table(projects)
         assert "550e8400-e29b" not in result
@@ -212,8 +215,18 @@ class TestRenderAuthKeyDetail:
 
     def test_multiple_keys(self) -> None:
         data = [
-            {"id": 1, "label": "k1", "user_name": "a", "created_at": "2024-01-01T00:00:00Z"},
-            {"id": 2, "label": "k2", "user_name": "b", "created_at": "2024-01-02T00:00:00Z"},
+            {
+                "id": 1,
+                "label": "k1",
+                "user_name": "a",
+                "created_at": "2024-01-01T00:00:00Z",
+            },
+            {
+                "id": 2,
+                "label": "k2",
+                "user_name": "b",
+                "created_at": "2024-01-02T00:00:00Z",
+            },
         ]
         result = render_auth_key_detail(data)
         assert "k1" in result

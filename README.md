@@ -21,7 +21,7 @@ TaskAgent is early software. The current server and CLI are usable for local and
 
 - Go 1.25+
 - Docker 24+ and Docker Compose v2, if running with containers
-- Python 3.9+, if using or developing the CLI
+- Python 3.10+, if using or developing the CLI
 
 ## Quick Start
 

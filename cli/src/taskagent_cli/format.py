@@ -1,8 +1,7 @@
 import json
 import os
 import sys
-from typing import Any, Optional
-
+from typing import Any
 
 # ANSI color codes
 _RESET = "\033[0m"
@@ -44,7 +43,7 @@ def _truncate_id(id_str: str) -> str:
     return id_str[:8] if id_str else ""
 
 
-def _fmt_timestamp(ts: Optional[str]) -> str:
+def _fmt_timestamp(ts: str | None) -> str:
     """Format timestamp for table view (just return as-is for detail)."""
     return ts or ""
 
@@ -65,15 +64,11 @@ def _render_table(headers: list[str], rows: list[list[str]]) -> str:
         return "  ".join(headers)
     widths = _column_widths(rows, headers)
     lines: list[str] = []
-    header_line = "  ".join(
-        h.ljust(widths[i]) for i, h in enumerate(headers)
-    )
+    header_line = "  ".join(h.ljust(widths[i]) for i, h in enumerate(headers))
     lines.append(header_line)
     lines.append("-" * len(header_line))
     for row in rows:
-        lines.append("  ".join(
-            cell.ljust(widths[i]) for i, cell in enumerate(row)
-        ))
+        lines.append("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)))
     return "\n".join(lines)
 
 
@@ -90,13 +85,15 @@ def render_project_table(projects: list[dict[str, Any]]) -> str:
     headers = ["ID", "Name", "Description", "Created", "Updated"]
     rows: list[list[str]] = []
     for project in projects:
-        rows.append([
-            _truncate_id(project.get("id", "")),
-            project.get("name", ""),
-            (project.get("description", "") or "")[:40],
-            _fmt_timestamp(project.get("created_at", "")),
-            _fmt_timestamp(project.get("updated_at", "")),
-        ])
+        rows.append(
+            [
+                _truncate_id(project.get("id", "")),
+                project.get("name", ""),
+                (project.get("description", "") or "")[:40],
+                _fmt_timestamp(project.get("created_at", "")),
+                _fmt_timestamp(project.get("updated_at", "")),
+            ]
+        )
     return _render_table(headers, rows)
 
 
@@ -120,14 +117,18 @@ def render_task_table(tasks: list[dict[str, Any]]) -> str:
     rows: list[list[str]] = []
     for task in tasks:
         status = task.get("status", "")
-        project_ref = task.get("project_name") or _truncate_id(task.get("project_id", ""))
-        rows.append([
-            _truncate_id(task.get("id", "")),
-            _status_color(status),
-            task.get("title", "")[:50],
-            project_ref,
-            _fmt_timestamp(task.get("updated_at", "")),
-        ])
+        project_ref = task.get("project_name") or _truncate_id(
+            task.get("project_id", "")
+        )
+        rows.append(
+            [
+                _truncate_id(task.get("id", "")),
+                _status_color(status),
+                task.get("title", "")[:50],
+                project_ref,
+                _fmt_timestamp(task.get("updated_at", "")),
+            ]
+        )
     return _render_table(headers, rows)
 
 
@@ -165,10 +166,12 @@ def render_auth_key_detail(data: list[dict[str, Any]]) -> str:
     headers = ["ID", "Label", "User", "Created"]
     rows: list[list[str]] = []
     for key in data:
-        rows.append([
-            str(key.get("id", "")),
-            key.get("label", ""),
-            key.get("user_name", ""),
-            key.get("created_at", ""),
-        ])
+        rows.append(
+            [
+                str(key.get("id", "")),
+                key.get("label", ""),
+                key.get("user_name", ""),
+                key.get("created_at", ""),
+            ]
+        )
     return _render_table(headers, rows)
