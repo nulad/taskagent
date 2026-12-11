@@ -39,3 +39,6 @@ go.work.sum
 cli/dist
 
 vendor/
+
+# Amp orb portal registrations
+.amp/portals/*

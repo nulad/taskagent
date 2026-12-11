@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Fast check on every orb start: fail visibly if the toolchain from
+# .agents/setup is missing, instead of letting later builds fail obscurely.
+set -euo pipefail
+
+missing=()
+[[ -x /usr/local/go/bin/go ]] || missing+=("go (/usr/local/go)")
+[[ -x "$HOME/.venvs/taskagent-cli/bin/taskagent" ]] || missing+=("CLI venv (~/.venvs/taskagent-cli)")
+
+if ((${#missing[@]})); then
+	echo "taskagent toolchain missing: ${missing[*]}; rerun .agents/setup" >&2
+	exit 1
+fi

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Prepares a fresh Amp orb: Go toolchain from go.mod, warm Go caches, and a
+# Python venv with the CLI and its dev tools (pytest, ruff, mypy).
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+step() {
+	echo "==> $1"
+	step_start=$SECONDS
+}
+done_step() { echo "    done in $((SECONDS - step_start))s"; }
+
+# Go toolchain: the version pinned by the go directive in go.mod.
+go_version="go$(awk '$1 == "go" { print $2; exit }' go.mod)"
+step "Go toolchain ($go_version)"
+if [[ "$(cat /usr/local/go/VERSION 2>/dev/null | head -1)" != "$go_version" ]]; then
+	tmp="$(mktemp -d)"
+	curl -fsSL --compressed "https://go.dev/dl/${go_version}.linux-amd64.tar.gz" -o "$tmp/go.tgz"
+	sudo rm -rf /usr/local/go
+	sudo tar -C /usr/local -xzf "$tmp/go.tgz"
+	rm -rf "$tmp"
+fi
+export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"
+done_step
+
+# Login shells read ~/.bash_profile, and Amp keeps the PATH entries it adds
+# when it snapshots the orb, so agent shells and services find these tools.
+add_path() {
+	local line="export PATH=\"$1:\$PATH\""
+	grep -Fqx "$line" "$HOME/.bash_profile" 2>/dev/null || echo "$line" >>"$HOME/.bash_profile"
+}
+add_path /usr/local/go/bin
+add_path "$HOME/go/bin"
+
+# Download modules and compile packages and tests so the first build or test
+# run reuses the cache. modernc.org/sqlite takes most of this on a cold cache.
+step "Go modules and build cache"
+go mod download
+go build ./...
+go test -count=1 -run '^$' ./... >/dev/null
+done_step
+
+# CLI venv outside the checkout; its bin holds taskagent, pytest, ruff, mypy.
+venv="$HOME/.venvs/taskagent-cli"
+step "CLI venv ($venv)"
+[[ -x "$venv/bin/python" ]] || uv venv --quiet "$venv"
+VIRTUAL_ENV="$venv" uv pip install --quiet -e "cli[dev]"
+done_step
+add_path "$venv/bin"
+
+echo "==> setup complete"
