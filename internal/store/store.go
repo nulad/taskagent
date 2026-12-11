@@ -19,6 +19,7 @@ var (
 	ErrNotFound         = errors.New("not found")
 	ErrInvalidInput     = errors.New("invalid input")
 	ErrPermissionDenied = errors.New("permission denied")
+	ErrConflict         = errors.New("version conflict")
 )
 
 func NewStore(dbPath string, logger *slog.Logger) (*Store, error) {

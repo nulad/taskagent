@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -51,7 +52,7 @@ func TestTaskStore_FullCRUDCycle(t *testing.T) {
 	task.Description = "Updated description"
 	task.Status = "in-progress"
 	task.Tags = []string{"backend", "updated"}
-	if err := s.UpdateTask(ctx, task); err != nil {
+	if err := s.UpdateTask(ctx, task, 1, model.EventUpdated, nil); err != nil {
 		t.Fatalf("UpdateTask() error = %v", err)
 	}
 
@@ -165,56 +166,61 @@ func TestTaskStore_ListTasks_WithFilters(t *testing.T) {
 	}
 }
 
-func TestTaskStore_UpdateTaskStatus(t *testing.T) {
+func TestTaskStore_UpdateTask_RejectsStaleVersion(t *testing.T) {
 	s := newTestStore(t)
-	ctx := context.Background()
+	ctx := model.WithActor(context.Background(), model.Actor{ID: 7, Name: "agent-a"})
 
-	projectID, err := s.CreateProject(ctx, &model.Project{Name: "Status Project"})
+	projectID, err := s.CreateProject(ctx, &model.Project{Name: "Version Project"})
 	if err != nil {
 		t.Fatalf("CreateProject() error = %v", err)
 	}
-
-	task := &model.Task{ProjectID: projectID, Title: "Move me"}
+	task := &model.Task{ProjectID: projectID, Title: "Original", Status: "todo"}
 	if err := s.CreateTask(ctx, task); err != nil {
 		t.Fatalf("CreateTask() error = %v", err)
 	}
 
-	if err := s.UpdateTaskStatus(ctx, task.ID, "todo"); err != nil {
-		t.Fatalf("UpdateTaskStatus() error = %v", err)
+	first := *task
+	first.Title = "First writer"
+	if err := s.UpdateTask(ctx, &first, 1, model.EventUpdated, nil); err != nil {
+		t.Fatalf("first UpdateTask() error = %v", err)
+	}
+
+	// A second writer that also read version 1 must not overwrite the first.
+	second := *task
+	second.Title = "Stale writer"
+	if err := s.UpdateTask(ctx, &second, 1, model.EventUpdated, nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale UpdateTask() error = %v, want ErrConflict", err)
+	}
+	missing := *task
+	missing.ID = "missing-id"
+	if err := s.UpdateTask(ctx, &missing, 1, model.EventUpdated, nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing UpdateTask() error = %v, want ErrNotFound", err)
 	}
 
 	got, err := s.GetTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("GetTask() error = %v", err)
 	}
-	if got.Status != "todo" {
-		t.Fatalf("status = %q, want %q", got.Status, "todo")
-	}
-}
-
-func TestTaskStore_UpdateTaskStatus_Errors(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-
-	tests := []struct {
-		name    string
-		id      string
-		status  model.TaskStatus
-		wantErr error
-	}{
-		{name: "empty id", id: "", status: "todo", wantErr: ErrInvalidInput},
-		{name: "empty status", id: "task-id", status: model.TaskStatus(""), wantErr: ErrInvalidInput},
-		{name: "invalid status", id: "task-id", status: model.TaskStatus("invalid"), wantErr: ErrInvalidInput},
-		{name: "missing task", id: "missing-id", status: model.TaskStatus("Todo"), wantErr: ErrInvalidInput},
+	if got.Title != "First writer" || got.Version != 2 {
+		t.Fatalf("task = %q v%d, want %q v2", got.Title, got.Version, "First writer")
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := s.UpdateTaskStatus(ctx, tt.id, tt.status)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("UpdateTaskStatus() case = %v, error = %v, want %v", tt.name, err, tt.wantErr)
-			}
-		})
+	if err := s.DeleteTask(ctx, task.ID); err != nil {
+		t.Fatalf("DeleteTask() error = %v", err)
+	}
+	events, err := s.ListTaskEvents(ctx, task.ID)
+	if err != nil {
+		t.Fatalf("ListTaskEvents() error = %v", err)
+	}
+	var actions []string
+	for _, e := range events {
+		actions = append(actions, fmt.Sprintf("%s@%d", e.Action, e.Version))
+		if e.ActorName != "agent-a" || e.ActorID == nil || *e.ActorID != 7 {
+			t.Fatalf("event %+v missing actor agent-a/7", e)
+		}
+	}
+	if got := strings.Join(actions, ","); got != "created@1,updated@2,deleted@3" {
+		t.Fatalf("history = %s, want created@1,updated@2,deleted@3", got)
 	}
 }
 

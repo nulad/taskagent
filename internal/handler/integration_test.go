@@ -908,3 +908,82 @@ func TestCORSIntegration(t *testing.T) {
 		t.Fatalf("expected no ACAO when no Origin header, got %q", origin)
 	}
 }
+
+// Two agents read the same task. The first edits only the title; the second
+// writes from its stale read. The stale write must fail with the current task,
+// and history must show who changed what.
+func TestTaskConcurrentEditsE2E(t *testing.T) {
+	h := newE2EServer(t)
+
+	var project model.Project
+	h.doJSONRequest(t, "POST", "/projects", model.Project{Name: "PPN"}, http.StatusCreated, &project)
+
+	var created model.Task
+	h.doJSONRequest(t, "POST", "/tasks", model.Task{
+		ProjectID:   project.ID,
+		Title:       "Export PDF while editing",
+		Description: "Decision: show PDF in edit view",
+		Tags:        []string{"uat"},
+	}, http.StatusCreated, &created)
+	if created.Version != 1 {
+		t.Fatalf("created version = %d, want 1", created.Version)
+	}
+
+	// Partial update: only the title is sent, so description and tags stay.
+	var edited model.Task
+	h.doJSONRequest(t, "PUT", "/tasks/"+created.ID, map[string]any{
+		"title":   "Export PDF from edit view",
+		"version": 1,
+	}, http.StatusOK, &edited)
+	if edited.Version != 2 || edited.Description != created.Description || len(edited.Tags) != 1 {
+		t.Fatalf("partial update lost fields or version: %+v", edited)
+	}
+
+	// Stale write from version 1 is rejected and returns the current task.
+	resp, err := h.client.Do(h.newJSONRequest(t, "PUT", "/tasks/"+created.ID, map[string]any{
+		"description": "Old decision",
+		"version":     1,
+	}))
+	if err != nil {
+		t.Fatalf("stale PUT: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("stale PUT status = %d, want 409", resp.StatusCode)
+	}
+	var conflict struct {
+		Error   string     `json:"error"`
+		Current model.Task `json:"current"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&conflict); err != nil {
+		t.Fatalf("decode conflict: %v", err)
+	}
+	if conflict.Current.Version != 2 || conflict.Current.Description != created.Description {
+		t.Fatalf("conflict current = %+v, want version 2 with original description", conflict.Current)
+	}
+
+	// PUT cannot skip the status workflow; move with a stale version conflicts.
+	h.assertJSONError(t, "PUT", "/tasks/"+created.ID, map[string]any{"status": "done"}, http.StatusUnprocessableEntity, "invalid status transition")
+	h.assertJSONError(t, "PATCH", "/tasks/"+created.ID+"/move", map[string]any{"status": "todo", "version": 1}, http.StatusConflict, "re-read")
+
+	var moved model.Task
+	h.doJSONRequest(t, "PATCH", "/tasks/"+created.ID+"/move", map[string]any{"status": "todo", "version": 2}, http.StatusOK, &moved)
+	if moved.Status != model.StatusTodo || moved.Version != 3 {
+		t.Fatalf("moved = %s v%d, want todo v3", moved.Status, moved.Version)
+	}
+
+	var history []model.TaskEvent
+	h.doJSONRequest(t, "GET", "/tasks/"+created.ID+"/history", nil, http.StatusOK, &history)
+	if len(history) != 3 {
+		t.Fatalf("history has %d events, want 3: %+v", len(history), history)
+	}
+	if history[1].Action != model.EventUpdated || history[1].Changes["title"].To != "Export PDF from edit view" || history[1].ActorName != "admin" {
+		t.Fatalf("title event = %+v", history[1])
+	}
+	if _, ok := history[1].Changes["description"]; ok {
+		t.Fatalf("title-only edit recorded a description change: %+v", history[1])
+	}
+	if history[2].Action != model.EventMoved || history[2].Changes["status"].From != "backlog" {
+		t.Fatalf("move event = %+v", history[2])
+	}
+}

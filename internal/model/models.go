@@ -1,5 +1,7 @@
 package model
 
+import "context"
+
 type Project struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -23,9 +25,51 @@ type Task struct {
 	Description string     `json:"description,omitempty"`
 	Status      TaskStatus `json:"status"`
 	Tags        []string   `json:"tags,omitempty"`
+	Version     int64      `json:"version"`
 	CreatedAt   string     `json:"created_at"`
 	UpdatedAt   string     `json:"updated_at"`
 }
+
+// TaskPatch is a partial task update: nil fields stay unchanged. When Version
+// is set, the update applies only if the task is still at that version.
+// ID, CreatedAt, and UpdatedAt are accepted so clients can send back a task
+// they read, but they are ignored.
+type TaskPatch struct {
+	ID          *string     `json:"id,omitempty"`
+	ProjectID   *string     `json:"project_id,omitempty"`
+	Title       *string     `json:"title,omitempty"`
+	Description *string     `json:"description,omitempty"`
+	Status      *TaskStatus `json:"status,omitempty"`
+	Tags        *[]string   `json:"tags,omitempty"`
+	Version     *int64      `json:"version,omitempty"`
+	CreatedAt   *string     `json:"created_at,omitempty"`
+	UpdatedAt   *string     `json:"updated_at,omitempty"`
+}
+
+// TaskEvent records one write to a task: who made it, when, and which fields
+// changed from what to what.
+type TaskEvent struct {
+	ID        int64                  `json:"id"`
+	TaskID    string                 `json:"task_id"`
+	Version   int64                  `json:"version"`
+	Action    string                 `json:"action"`
+	ActorID   *int64                 `json:"actor_id,omitempty"`
+	ActorName string                 `json:"actor_name,omitempty"`
+	Changes   map[string]FieldChange `json:"changes,omitempty"`
+	CreatedAt string                 `json:"created_at"`
+}
+
+type FieldChange struct {
+	From any `json:"from"`
+	To   any `json:"to"`
+}
+
+const (
+	EventCreated = "created"
+	EventUpdated = "updated"
+	EventMoved   = "moved"
+	EventDeleted = "deleted"
+)
 
 type TaskStatus string
 
@@ -65,4 +109,22 @@ func ValidStatus(s string) bool {
 	default:
 		return false
 	}
+}
+
+// Actor is the user making a request. The auth middleware puts it in the
+// request context so writes can record who made them.
+type Actor struct {
+	ID   int64
+	Name string
+}
+
+type actorCtxKey struct{}
+
+func WithActor(ctx context.Context, a Actor) context.Context {
+	return context.WithValue(ctx, actorCtxKey{}, a)
+}
+
+func ActorFrom(ctx context.Context) (Actor, bool) {
+	a, ok := ctx.Value(actorCtxKey{}).(Actor)
+	return a, ok
 }

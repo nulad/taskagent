@@ -35,6 +35,7 @@ func AuthMiddleware(s *store.Store) func(next http.Handler) http.Handler {
 
 			ctx := r.Context()
 			ctx = context.WithValue(ctx, apiKeyCtxKey, key)
+			ctx = model.WithActor(ctx, model.Actor{ID: key.UserID, Name: key.UserName})
 			r = r.WithContext(ctx)
 
 			next.ServeHTTP(w, r)

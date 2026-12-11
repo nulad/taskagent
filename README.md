@@ -148,8 +148,11 @@ taskagent list --project <project-id-or-name> --status todo
 taskagent show <task-id>
 taskagent update <task-id> --title "Updated title" --tags "docs,api"
 taskagent move <task-id> in-progress
+taskagent history <task-id>
 taskagent delete <task-id>
 ```
+
+Every task has a `version` that goes up on each change. Pass `--expect-version <n>` to `update` or `move` when several agents may edit the same task: if someone changed it after you read version `n`, the command fails instead of overwriting their change, and you can re-read and retry.
 
 Valid task statuses are:
 
@@ -180,9 +183,10 @@ Core endpoints:
 | `GET` | `/tasks` | List tasks; supports `project_id`, `status`, `limit`, and `offset` |
 | `POST` | `/tasks` | Create a task |
 | `GET` | `/tasks/{id}` | Get a task |
-| `PUT` | `/tasks/{id}` | Update a task |
-| `PATCH` | `/tasks/{id}/move` | Move a task to another status |
+| `PUT` | `/tasks/{id}` | Update the fields sent; optional `version` |
+| `PATCH` | `/tasks/{id}/move` | Move a task to another status; optional `version` |
 | `DELETE` | `/tasks/{id}` | Delete a task |
+| `GET` | `/tasks/{id}/history` | List who changed the task, when, and what changed |
 | `GET` | `/auth/keys` | List API keys |
 | `POST` | `/auth/keys` | Create an API key for an existing user |
 | `DELETE` | `/auth/keys/{id}` | Delete an API key |
@@ -213,6 +217,17 @@ curl -X PATCH http://localhost:8080/tasks/<task-id>/move \
   -H "Content-Type: application/json" \
   -d '{"status":"in-progress"}'
 ```
+
+Update only some fields, and only if nobody changed the task since you read version 3:
+
+```bash
+curl -X PUT http://localhost:8080/tasks/<task-id> \
+  -H "X-API-Key: <key>" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Ship homepage v2","version":3}'
+```
+
+A stale `version` returns `409 Conflict` with the task's current state in `current`. Status changes through `PUT` follow the same workflow as `move`.
 
 ## Architecture
 

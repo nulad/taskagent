@@ -677,9 +677,8 @@ func TestTaskHandler(t *testing.T) {
 				ctx := context.Background()
 				projectID := seedProject(t, s, "P")
 				seedTask(t, s, projectID, "back")
-				todoTaskID := seedTask(t, s, projectID, "todo1")
-				if err := s.UpdateTaskStatus(ctx, todoTaskID, model.StatusTodo); err != nil {
-					t.Fatalf("UpdateTaskStatus() error = %v", err)
+				if err := s.CreateTask(ctx, &model.Task{ProjectID: projectID, Title: "todo1", Status: model.StatusTodo}); err != nil {
+					t.Fatalf("CreateTask() error = %v", err)
 				}
 				return &taskHandlerSeed{projectID: projectID}
 			},

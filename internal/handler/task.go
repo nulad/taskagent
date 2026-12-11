@@ -26,6 +26,7 @@ func RegisterTaskRoutes(mux *http.ServeMux, handler *TaskHandler) {
 	mux.HandleFunc("PUT /tasks/{id}", handler.handleUpdate)
 	mux.HandleFunc("PATCH /tasks/{id}/move", handler.handleMove)
 	mux.HandleFunc("DELETE /tasks/{id}", handler.handleDelete)
+	mux.HandleFunc("GET /tasks/{id}/history", handler.handleHistory)
 	mux.HandleFunc("GET /tasks", handler.handleList)
 }
 
@@ -96,57 +97,30 @@ func (h *TaskHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var task model.Task
-	err := readJSON(r, &task)
+	var patch model.TaskPatch
+	err := readJSON(r, &patch)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
-	verrs := validateTaskUpdate(&task)
+	verrs := validateTaskUpdate(&patch)
 	if verrs.hasErrors() {
 		writeValidationErrors(w, verrs)
 		return
 	}
 
-	task.ID = taskID
-
-	err = h.service.UpdateTask(r.Context(), &task)
+	task, err := h.service.UpdateTask(r.Context(), taskID, patch)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "task not found")
-			return
-		}
-		if errors.Is(err, store.ErrInvalidInput) {
-			writeError(w, http.StatusBadRequest, "invalid task data")
-			return
-		}
-		h.logger.ErrorContext(r.Context(), "failed to update task",
-			"error", err,
-			"task_id", task.ID,
-		)
-		writeError(w, http.StatusInternalServerError, "failed to update task")
+		h.writeTaskWriteError(w, r, taskID, err, "failed to update task")
 		return
 	}
-
-	resultTask, err := h.service.GetTask(r.Context(), taskID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "task not found")
-			return
-		}
-		h.logger.ErrorContext(r.Context(), "failed to retrieve task",
-			"error", err,
-			"task_id", task.ID,
-		)
-		writeError(w, http.StatusInternalServerError, "failed to retrieve task")
-		return
-	}
-	writeJSON(w, http.StatusOK, resultTask)
+	writeJSON(w, http.StatusOK, task)
 }
 
 type moveRequest struct {
-	Status model.TaskStatus `json:"status"`
+	Status  model.TaskStatus `json:"status"`
+	Version *int64           `json:"version,omitempty"`
 }
 
 func (h *TaskHandler) handleMove(w http.ResponseWriter, r *http.Request) {
@@ -173,39 +147,55 @@ func (h *TaskHandler) handleMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = h.service.MoveTask(r.Context(), taskID, moveStatus.Status)
+	task, err := h.service.MoveTask(r.Context(), taskID, moveStatus.Status, moveStatus.Version)
 	if err != nil {
-		var target *service.InvalidTransitionError
-		if errors.As(err, &target) {
-			writeError(w, http.StatusUnprocessableEntity, target.Error())
-			return
-		}
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "task not found")
-			return
-		}
-		h.logger.ErrorContext(r.Context(), "failed to move task",
-			"error", err,
-			"task_id", taskID,
-		)
-		writeError(w, http.StatusInternalServerError, "failed to move task")
+		h.writeTaskWriteError(w, r, taskID, err, "failed to move task")
 		return
 	}
+	writeJSON(w, http.StatusOK, task)
+}
 
-	resultTask, err := h.service.GetTask(r.Context(), taskID)
+// writeTaskWriteError maps errors from task updates and moves to responses.
+// A version conflict returns 409 with the task's current state, so the
+// caller can re-read the latest decision before retrying.
+func (h *TaskHandler) writeTaskWriteError(w http.ResponseWriter, r *http.Request, taskID string, err error, message string) {
+	var transition *service.InvalidTransitionError
+	switch {
+	case errors.As(err, &transition):
+		writeError(w, http.StatusUnprocessableEntity, transition.Error())
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "task not found")
+	case errors.Is(err, store.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "invalid task data")
+	case errors.Is(err, store.ErrConflict):
+		current, getErr := h.service.GetTask(r.Context(), taskID)
+		if getErr != nil {
+			writeError(w, http.StatusConflict, "task changed since the given version; re-read it and retry")
+			return
+		}
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":   "task changed since the given version; re-read it and retry",
+			"current": current,
+		})
+	default:
+		h.logger.ErrorContext(r.Context(), message, "error", err, "task_id", taskID)
+		writeError(w, http.StatusInternalServerError, message)
+	}
+}
+
+func (h *TaskHandler) handleHistory(w http.ResponseWriter, r *http.Request) {
+	taskID := pathParam(r, "id")
+	events, err := h.service.ListTaskEvents(r.Context(), taskID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "task not found")
 			return
 		}
-		h.logger.ErrorContext(r.Context(), "failed to retrieve task",
-			"error", err,
-			"task_id", taskID,
-		)
-		writeError(w, http.StatusInternalServerError, "failed to retrieve task")
+		h.logger.ErrorContext(r.Context(), "failed to list task history", "error", err, "task_id", taskID)
+		writeError(w, http.StatusInternalServerError, "failed to list task history")
 		return
 	}
-	writeJSON(w, http.StatusOK, resultTask)
+	writeJSON(w, http.StatusOK, events)
 }
 
 func (h *TaskHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
@@ -269,21 +259,29 @@ func validateTaskCreate(t *model.Task) *validationErrors {
 }
 
 // validateTaskUpdate applies the same length, tag, and status rules for PUT
-// /tasks/{id} requests. Unlike create, no field is mandatory for update
-// since callers may only wish to mutate a subset of fields.
-func validateTaskUpdate(t *model.Task) *validationErrors {
+// /tasks/{id} requests. No field is mandatory, since callers may change only
+// some fields, but a field that is sent must be valid.
+func validateTaskUpdate(p *model.TaskPatch) *validationErrors {
 	verrs := newValidationErrors()
 
-	if len(t.Title) > maxTitleLen {
-		verrs.add("title", "must be at most 500 characters")
+	if p.ProjectID != nil && *p.ProjectID == "" {
+		verrs.add("project_id", "must not be empty")
 	}
-	if len(t.Description) > maxDescLen {
+	if p.Title != nil {
+		if *p.Title == "" {
+			verrs.add("title", "must not be empty")
+		}
+		if len(*p.Title) > maxTitleLen {
+			verrs.add("title", "must be at most 500 characters")
+		}
+	}
+	if p.Description != nil && len(*p.Description) > maxDescLen {
 		verrs.add("description", "must be at most 5000 characters")
 	}
-	if len(t.Tags) > maxTagsCount {
+	if p.Tags != nil && len(*p.Tags) > maxTagsCount {
 		verrs.add("tags", "must be at most 20 items")
 	}
-	if t.Status != "" && !model.ValidStatus(string(t.Status)) {
+	if p.Status != nil && !model.ValidStatus(string(*p.Status)) {
 		verrs.add("status", "must be a valid task status")
 	}
 

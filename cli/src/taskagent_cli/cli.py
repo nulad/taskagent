@@ -304,10 +304,19 @@ def show(task_id: str, output_format: str) -> None:
 @click.option("--title", help="New task title")
 @click.option("--description", help="New task description")
 @click.option("--tags", help="New comma-separated tags")
+@click.option(
+    "--expect-version",
+    type=int,
+    help="Fail instead of overwriting if the task is no longer at this version",
+)
 def update(
-    task_id: str, title: str | None, description: str | None, tags: str | None
+    task_id: str,
+    title: str | None,
+    description: str | None,
+    tags: str | None,
+    expect_version: int | None,
 ) -> None:
-    """Update a task."""
+    """Update a task. Only the given fields change."""
     from taskagent_cli.api import TaskAgentClient
     from taskagent_cli.config import load_config, require_auth_config
     from taskagent_cli.format import print_json
@@ -321,7 +330,9 @@ def update(
     config = load_config()
     require_auth_config(config)
 
-    payload: dict[str, str | list[str]] = {}
+    payload: dict[str, str | int | list[str]] = {}
+    if expect_version is not None:
+        payload["version"] = expect_version
     if title is not None:
         payload["title"] = title
     if description is not None:
@@ -354,7 +365,12 @@ def delete(task_id: str) -> None:
 @main.command()
 @click.argument("task_id")
 @click.argument("status")
-def move(task_id: str, status: str) -> None:
+@click.option(
+    "--expect-version",
+    type=int,
+    help="Fail instead of moving if the task is no longer at this version",
+)
+def move(task_id: str, status: str, expect_version: int | None) -> None:
     """Move a task to a different status."""
     from taskagent_cli.api import TaskAgentClient
     from taskagent_cli.config import load_config, require_auth_config
@@ -369,10 +385,27 @@ def move(task_id: str, status: str) -> None:
     config = load_config()
     require_auth_config(config)
 
-    payload = {"status": status}
+    payload: dict[str, str | int] = {"status": status}
+    if expect_version is not None:
+        payload["version"] = expect_version
     client = TaskAgentClient(config.server, config.api_key, config.timeout)
     result = client.request("PATCH", f"/tasks/{task_id}/move", json=payload)
     print_json(result)
+
+
+@main.command()
+@click.argument("task_id")
+def history(task_id: str) -> None:
+    """Show who changed a task, when, and what changed."""
+    from taskagent_cli.api import TaskAgentClient
+    from taskagent_cli.config import load_config, require_auth_config
+    from taskagent_cli.format import print_json
+
+    config = load_config()
+    require_auth_config(config)
+
+    client = TaskAgentClient(config.server, config.api_key, config.timeout)
+    print_json(client.request("GET", f"/tasks/{task_id}/history"))
 
 
 @main.command()

@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/nulad/taskagent/internal/logging"
 	"github.com/nulad/taskagent/internal/model"
@@ -48,18 +50,10 @@ func isValidStatusTransition(current, nextStatus model.TaskStatus) bool {
 	return false
 }
 
-func (s *TaskService) MoveTask(ctx context.Context, id string, newStatus model.TaskStatus) error {
-	task, err := s.store.GetTask(ctx, id)
-	if err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to get task for move", err, slog.String("task_id", id))
-		return err
-	}
-	currentStatus := task.Status
-	if !isValidStatusTransition(currentStatus, newStatus) {
-		logging.LogWithError(ctx, s.logger, "failed to move task", &InvalidTransitionError{From: currentStatus, To: newStatus}, slog.String("task_id", id))
-		return &InvalidTransitionError{From: currentStatus, To: newStatus}
-	}
-	return s.store.UpdateTaskStatus(ctx, id, newStatus)
+// MoveTask changes a task's status along the allowed workflow. When version is
+// set, the move applies only if the task is still at that version.
+func (s *TaskService) MoveTask(ctx context.Context, id string, newStatus model.TaskStatus, version *int64) (model.Task, error) {
+	return s.UpdateTask(ctx, id, model.TaskPatch{Status: &newStatus, Version: version})
 }
 
 func (s *TaskService) CreateTask(ctx context.Context, task *model.Task) error {
@@ -94,13 +88,78 @@ func (s *TaskService) ListTasks(ctx context.Context, filter model.TaskFilter) ([
 	return tasks, nil
 }
 
-func (s *TaskService) UpdateTask(ctx context.Context, task *model.Task) error {
-	err := s.store.UpdateTask(ctx, task)
+// UpdateTask applies the non-nil fields of patch to the task. Status changes
+// follow the same workflow as MoveTask. The write fails with store.ErrConflict
+// if the task changed since patch.Version, or, when patch.Version is nil,
+// since this call read it.
+func (s *TaskService) UpdateTask(ctx context.Context, id string, patch model.TaskPatch) (model.Task, error) {
+	current, err := s.store.GetTask(ctx, id)
 	if err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to update task", err, slog.String("task_id", task.ID))
-		return err
+		return model.Task{}, err
 	}
-	return nil
+	expected := current.Version
+	if patch.Version != nil {
+		expected = *patch.Version
+		if expected != current.Version {
+			return model.Task{}, store.ErrConflict
+		}
+	}
+
+	next := current
+	changes := map[string]model.FieldChange{}
+	if patch.ProjectID != nil && *patch.ProjectID != current.ProjectID {
+		if _, err := s.store.GetProject(ctx, *patch.ProjectID); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return model.Task{}, store.ErrInvalidInput
+			}
+			return model.Task{}, err
+		}
+		next.ProjectID = *patch.ProjectID
+		changes["project_id"] = model.FieldChange{From: current.ProjectID, To: next.ProjectID}
+	}
+	if patch.Title != nil && *patch.Title != current.Title {
+		next.Title = *patch.Title
+		changes["title"] = model.FieldChange{From: current.Title, To: next.Title}
+	}
+	if patch.Description != nil && *patch.Description != current.Description {
+		next.Description = *patch.Description
+		changes["description"] = model.FieldChange{From: current.Description, To: next.Description}
+	}
+	if patch.Tags != nil && !slices.Equal(*patch.Tags, current.Tags) {
+		next.Tags = *patch.Tags
+		changes["tags"] = model.FieldChange{From: current.Tags, To: next.Tags}
+	}
+	action := model.EventUpdated
+	if patch.Status != nil && *patch.Status != current.Status {
+		if !isValidStatusTransition(current.Status, *patch.Status) {
+			return model.Task{}, &InvalidTransitionError{From: current.Status, To: *patch.Status}
+		}
+		next.Status = *patch.Status
+		changes["status"] = model.FieldChange{From: current.Status, To: next.Status}
+		if len(changes) == 1 {
+			action = model.EventMoved
+		}
+	}
+
+	if len(changes) == 0 {
+		return current, nil
+	}
+	if err := s.store.UpdateTask(ctx, &next, expected, action, changes); err != nil {
+		logging.LogWithError(ctx, s.logger, "failed to update task", err, slog.String("task_id", id))
+		return model.Task{}, err
+	}
+	return next, nil
+}
+
+func (s *TaskService) ListTaskEvents(ctx context.Context, id string) ([]model.TaskEvent, error) {
+	events, err := s.store.ListTaskEvents(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(events) == 0 {
+		return nil, store.ErrNotFound
+	}
+	return events, nil
 }
 
 func (s *TaskService) DeleteTask(ctx context.Context, id string) error {

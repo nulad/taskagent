@@ -51,13 +51,19 @@ func (s *Store) CreateTask(ctx context.Context, task *model.Task) error {
 	}
 
 	query := `
-		INSERT INTO tasks (uuid, project_uuid, name, description, status_id, tags, created_at, updated_at)
+		INSERT INTO tasks (uuid, project_uuid, name, description, status_id, tags, version, created_at, updated_at)
 		VALUES (?, ?, ?, ?, 
 		(SELECT id FROM statuses WHERE name = ?), 
-		?, ?, ?)
+		?, 1, ?, ?)
 		`
 
-	_, err = s.DB.ExecContext(
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	_, err = tx.ExecContext(
 		ctx,
 		query,
 		task.ID,
@@ -73,7 +79,35 @@ func (s *Store) CreateTask(ctx context.Context, task *model.Task) error {
 		logging.LogWithError(ctx, s.logger, "failed to create task", err, slog.String("task_id", task.ID), slog.String("project_id", task.ProjectID))
 		return err
 	}
-	return nil
+	task.Version = 1
+	if err := insertTaskEvent(ctx, tx, task.ID, 1, model.EventCreated, nil, currTimestamp); err != nil {
+		logging.LogWithError(ctx, s.logger, "failed to record task event", err, slog.String("task_id", task.ID))
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertTaskEvent(ctx context.Context, tx *sql.Tx, taskID string, version int64, action string, changes map[string]model.FieldChange, at string) error {
+	var actorID sql.NullInt64
+	var actorName sql.NullString
+	if a, ok := model.ActorFrom(ctx); ok {
+		actorID = sql.NullInt64{Int64: a.ID, Valid: true}
+		actorName = sql.NullString{String: a.Name, Valid: true}
+	}
+	var changesJSON sql.NullString
+	if len(changes) > 0 {
+		b, err := json.Marshal(changes)
+		if err != nil {
+			return err
+		}
+		changesJSON = sql.NullString{String: string(b), Valid: true}
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO task_events (task_uuid, version, action, actor_user_id, actor_name, changes, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		taskID, version, action, actorID, actorName, changesJSON, at,
+	)
+	return err
 }
 
 func (s *Store) GetTask(ctx context.Context, id string) (model.Task, error) {
@@ -91,6 +125,7 @@ func (s *Store) GetTask(ctx context.Context, id string) (model.Task, error) {
 			COALESCE(t.description, ''),
 			s.name,
 			COALESCE(t.tags, '[]'),
+			t.version,
 			t.created_at,
 			COALESCE(t.updated_at, '')
 		FROM tasks t	
@@ -106,6 +141,7 @@ func (s *Store) GetTask(ctx context.Context, id string) (model.Task, error) {
 		&task.Description,
 		&task.Status,
 		&tagsJSON,
+		&task.Version,
 		&task.CreatedAt,
 		&task.UpdatedAt,
 	)
@@ -136,6 +172,7 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 			COALESCE(t.description, ''),
 			s.name,
 			COALESCE(t.tags, '[]'),
+			t.version,
 			t.created_at,
 			COALESCE(t.updated_at, '')
 		FROM tasks t	
@@ -189,6 +226,7 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 			&task.Description,
 			&task.Status,
 			&tagsJSON,
+			&task.Version,
 			&task.CreatedAt,
 			&task.UpdatedAt,
 		)
@@ -211,7 +249,11 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 	return tasks, nil
 }
 
-func (s *Store) UpdateTask(ctx context.Context, task *model.Task) error {
+// UpdateTask saves task only if the stored row is still at expectedVersion,
+// bumps the version, and records an event with the given action and changes
+// in the same transaction. It returns ErrConflict when another write landed
+// first, and ErrNotFound when the task does not exist.
+func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersion int64, action string, changes map[string]model.FieldChange) error {
 	if task == nil || task.ID == "" || task.Title == "" || task.ProjectID == "" || task.Status == "" {
 		return ErrInvalidInput
 	}
@@ -232,6 +274,12 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task) error {
 		return err
 	}
 
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
 	query := `
 		UPDATE tasks
 		SET
@@ -240,11 +288,12 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task) error {
 			description = ?,
 			status_id = (SELECT id FROM statuses WHERE name = ?),
 			tags = ?,
+			version = version + 1,
 			updated_at = ?
-		WHERE uuid = ?
+		WHERE uuid = ? AND version = ?
 		`
 
-	result, err := s.DB.ExecContext(
+	result, err := tx.ExecContext(
 		ctx,
 		query,
 		task.ProjectID,
@@ -254,6 +303,7 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task) error {
 		string(tagsJSON),
 		currTimestamp,
 		task.ID,
+		expectedVersion,
 	)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to update task", err, slog.String("task_id", task.ID))
@@ -266,11 +316,23 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task) error {
 		return err
 	}
 	if rowsAffected == 0 {
-		logging.LogWithError(ctx, s.logger, "task not found", ErrNotFound, slog.String("task_id", task.ID))
-		return ErrNotFound
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM tasks WHERE uuid = ?)", task.ID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return ErrNotFound
+		}
+		return ErrConflict
 	}
 
-	return nil
+	task.Version = expectedVersion + 1
+	task.UpdatedAt = currTimestamp
+	if err := insertTaskEvent(ctx, tx, task.ID, task.Version, action, changes, currTimestamp); err != nil {
+		logging.LogWithError(ctx, s.logger, "failed to record task event", err, slog.String("task_id", task.ID))
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteTask(ctx context.Context, id string) error {
@@ -278,74 +340,61 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 		return ErrInvalidInput
 	}
 
-	query := `
-		DELETE FROM tasks
-		WHERE uuid = ?
-		`
-
-	result, err := s.DB.ExecContext(ctx, query, id)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var version int64
+	err = tx.QueryRowContext(ctx, "DELETE FROM tasks WHERE uuid = ? RETURNING version", id).Scan(&version)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
 		logging.LogWithError(ctx, s.logger, "failed to delete task", err, slog.String("task_id", id))
 		return err
 	}
 
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to get rows affected", err)
+	currTimestamp := time.Now().UTC().Format(time.RFC3339)
+	if err := insertTaskEvent(ctx, tx, id, version+1, model.EventDeleted, nil, currTimestamp); err != nil {
+		logging.LogWithError(ctx, s.logger, "failed to record task event", err, slog.String("task_id", id))
 		return err
 	}
-	if rowsAffected == 0 {
-		logging.LogWithError(ctx, s.logger, "task not found", ErrNotFound, slog.String("task_id", id))
-		return ErrNotFound
-	}
-
-	return nil
+	return tx.Commit()
 }
 
-func (s *Store) UpdateTaskStatus(ctx context.Context, id string, status model.TaskStatus) error {
-	if id == "" || status.String() == "" {
-		return ErrInvalidInput
-	}
-
-	ok, err := s.statusExists(ctx, status.String())
+// ListTaskEvents returns a task's history, oldest first. It also returns the
+// history of deleted tasks.
+func (s *Store) ListTaskEvents(ctx context.Context, taskID string) ([]model.TaskEvent, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, task_uuid, version, action, actor_user_id, COALESCE(actor_name, ''), changes, created_at
+		FROM task_events
+		WHERE task_uuid = ?
+		ORDER BY id`, taskID)
 	if err != nil {
-		return err
+		logging.LogWithError(ctx, s.logger, "failed to list task events", err, slog.String("task_id", taskID))
+		return nil, err
 	}
-	if !ok {
-		return ErrInvalidInput
+	defer rows.Close()
+
+	events := []model.TaskEvent{}
+	for rows.Next() {
+		var e model.TaskEvent
+		var actorID sql.NullInt64
+		var changes sql.NullString
+		if err := rows.Scan(&e.ID, &e.TaskID, &e.Version, &e.Action, &actorID, &e.ActorName, &changes, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		if actorID.Valid {
+			e.ActorID = &actorID.Int64
+		}
+		if changes.Valid {
+			if err := json.Unmarshal([]byte(changes.String), &e.Changes); err != nil {
+				return nil, err
+			}
+		}
+		events = append(events, e)
 	}
-
-	currTimestamp := time.Now().UTC().Format(time.RFC3339)
-
-	query := `
-		UPDATE tasks
-		SET
-			status_id = (SELECT id FROM statuses WHERE name = ?),
-			updated_at = ?
-		WHERE uuid = ?
-		`
-
-	result, err := s.DB.ExecContext(
-		ctx,
-		query,
-		status.String(),
-		currTimestamp,
-		id,
-	)
-	if err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to update task status", err, slog.String("task_id", id), slog.String("status", status.String()))
-		return err
-	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to get rows affected", err)
-		return err
-	}
-	if rowsAffected == 0 {
-		logging.LogWithError(ctx, s.logger, "task not found", ErrNotFound, slog.String("task_id", id))
-		return ErrNotFound
-	}
-
-	return nil
+	return events, rows.Err()
 }
