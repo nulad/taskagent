@@ -431,8 +431,8 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 		var crossesBatch bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM tasks t, json_each(t.plan,'$.depends_on') dep
-			WHERE t.uuid=? AND (SELECT batch_id FROM linear_issues WHERE task_uuid=t.uuid)
-			IS NOT (SELECT batch_id FROM linear_issues WHERE task_uuid=dep.value))`, task.ID).Scan(&crossesBatch)
+			WHERE t.uuid=? AND (SELECT batch_id FROM linear_members WHERE task_uuid=t.uuid)
+			IS NOT (SELECT batch_id FROM linear_members WHERE task_uuid=dep.value))`, task.ID).Scan(&crossesBatch)
 		if err != nil {
 			return err
 		}

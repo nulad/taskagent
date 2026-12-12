@@ -21,6 +21,16 @@
           "url": "https://linear.app/demo/issue/PAJ-275#comment-1",
           "text": "Use only the synthetic fixture."
         }
+      ],
+      "evidence": [
+        {
+          "id": "sample-1",
+          "url": "https://example.invalid/restricted/comparison",
+          "text": "Synthetic comparison sheet",
+          "date": "2026-01-05",
+          "locator": "page 2",
+          "format": "original"
+        }
       ]
     },
     {

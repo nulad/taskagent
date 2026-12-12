@@ -151,7 +151,7 @@ func verifySnapshot(path string) error {
 			return fmt.Errorf("missing migration %s", file.Name())
 		}
 	}
-	for _, table := range []string{"projects", "tasks", "statuses", "users", "api_keys", "user_project_permissions", "task_events", "linear_batches", "linear_issues"} {
+	for _, table := range []string{"projects", "tasks", "statuses", "users", "api_keys", "user_project_permissions", "task_events", "linear_batches", "linear_issues", "linear_restricted_tasks"} {
 		var exists bool
 		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)", table).Scan(&exists); err != nil {
 			return err

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -37,6 +38,16 @@ type LinearIssue struct {
 	Owner       string           `json:"owner,omitempty"`
 	DependsOn   []string         `json:"depends_on,omitempty"`
 	Decisions   []LinearDecision `json:"decisions,omitempty"`
+	Evidence    []LinearEvidence `json:"evidence,omitempty"`
+}
+
+type LinearEvidence struct {
+	ID      string `json:"id"`
+	URL     string `json:"url"`
+	Text    string `json:"text"`
+	Date    string `json:"date"`
+	Locator string `json:"locator"`
+	Format  string `json:"format"`
 }
 
 type LinearDecision struct {
@@ -55,16 +66,22 @@ type LinearMapping struct {
 }
 
 type LinearReport struct {
-	Batch    string            `json:"batch"`
-	Project  string            `json:"project_id"`
-	FrozenAt string            `json:"frozen_at,omitempty"`
-	Mapping  []LinearMapping   `json:"mapping"`
-	Changes  []model.TaskEvent `json:"changes,omitempty"`
+	Batch      string            `json:"batch"`
+	Project    string            `json:"project_id"`
+	FrozenAt   string            `json:"frozen_at,omitempty"`
+	Mapping    []LinearMapping   `json:"mapping"`
+	Changes    []model.TaskEvent `json:"changes,omitempty"`
+	Restricted []RestrictedTask  `json:"restricted_tasks,omitempty"`
+}
+
+type RestrictedTask struct {
+	Task    model.Task        `json:"task"`
+	History []model.TaskEvent `json:"history"`
 }
 
 func checkImport(ctx context.Context, tx *sql.Tx, id, project string) error {
 	var protected bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM linear_issues i JOIN linear_batches b ON b.id=i.batch_id
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM linear_members i JOIN linear_batches b ON b.id=i.batch_id
  WHERE i.task_uuid=? AND (b.frozen_at IS NOT NULL OR b.project_uuid<>?))`, id, project).Scan(&protected)
 	if err != nil {
 		return err
@@ -197,6 +214,19 @@ func importDetails(ctx context.Context, tx *sql.Tx, batch string, tasks map[stri
 			return err
 		}
 	}
+	for _, e := range issue.Evidence {
+		ref, err := url.Parse(e.URL)
+		if err != nil || ref.Scheme != "https" || ref.Hostname() == "" || ref.User != nil || ref.RawQuery != "" {
+			return errors.New("evidence requires a stable HTTPS link without credentials or query parameters")
+		}
+		if _, err := time.Parse(time.DateOnly, e.Date); err != nil || strings.TrimSpace(e.ID) == "" || strings.TrimSpace(e.ID) != e.ID || strings.TrimSpace(e.Text) == "" || strings.TrimSpace(e.Locator) == "" || (e.Format != "original" && e.Format != "transcript") {
+			return errors.New("invalid evidence provenance")
+		}
+		record := model.Record{Kind: "source", Key: "linear-evidence:" + e.ID, SourceID: e.ID, Source: e.URL, Text: e.Text, Date: e.Date, Locator: e.Locator, Format: e.Format}
+		if err := appendChange("record", record); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET version=? WHERE uuid=?`, task.Version, task.ID); err != nil {
 		return err
 	}
@@ -228,10 +258,10 @@ func linearReport(ctx context.Context, tx *sql.Tx, batch string) (LinearReport, 
 	return r, rows.Err()
 }
 
-func (s *Store) RollbackLinear(ctx context.Context, batch, dest string) error {
+func (s *Store) RollbackLinear(ctx context.Context, batch, dest string, restricted []string) error {
 	frozen := false
 	err := publishPrivate(dest, func(f *os.File) error {
-		report, err := s.freezeLinear(ctx, batch)
+		report, err := s.freezeLinear(ctx, batch, restricted)
 		if err != nil {
 			return err
 		}
@@ -246,19 +276,83 @@ func (s *Store) RollbackLinear(ctx context.Context, batch, dest string) error {
 
 // Freeze and capture under the same writer lock. Retrying a failed file
 // publication returns the same cutoff without reopening the batch.
-func (s *Store) freezeLinear(ctx context.Context, batch string) (LinearReport, error) {
+func (s *Store) freezeLinear(ctx context.Context, batch string, restricted []string) (LinearReport, error) {
 	var empty LinearReport
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return empty, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE linear_batches SET frozen_at=COALESCE(frozen_at,?) WHERE id=?`, time.Now().UTC().Format(time.RFC3339), batch); err != nil {
+	result, err := tx.ExecContext(ctx, `UPDATE linear_batches SET frozen_at=? WHERE id=? AND frozen_at IS NULL`, time.Now().UTC().Format(time.RFC3339), batch)
+	if err != nil {
+		return empty, err
+	}
+	newFreeze, err := result.RowsAffected()
+	if err != nil {
 		return empty, err
 	}
 	r, err := linearReport(ctx, tx, batch)
 	if err != nil {
 		return empty, err
+	}
+	slices.Sort(restricted)
+	if newFreeze == 1 && len(restricted) > 0 {
+		// Never export another project's history, even for a task moved here.
+		selection, err := json.Marshal(restricted)
+		if err != nil {
+			return empty, err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO linear_restricted_tasks(batch_id,task_uuid)
+			SELECT ?,uuid FROM tasks WHERE uuid IN (SELECT value FROM json_each(?)) AND project_uuid=?
+			AND uuid NOT IN (SELECT task_uuid FROM linear_members)
+			AND NOT EXISTS (SELECT 1 FROM task_events WHERE task_uuid=tasks.uuid AND
+			 (project_uuid IS NOT tasks.project_uuid OR json_extract(changes,'$.project_id') IS NOT NULL
+			 OR json_extract(changes,'$.record.to.kind')='linear'))`, batch, string(selection), r.Project)
+		if err != nil {
+			return empty, err
+		}
+		var split bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM tasks t JOIN json_each(t.plan,'$.depends_on') dep
+			LEFT JOIN linear_restricted_tasks a ON a.task_uuid=t.uuid
+			LEFT JOIN linear_restricted_tasks b ON b.task_uuid=dep.value
+			WHERE t.project_uuid=? AND (a.batch_id IS ?) != (b.batch_id IS ?))`, r.Project, batch, batch).Scan(&split)
+		if err != nil {
+			return empty, err
+		}
+		if split {
+			return empty, errors.New("artifact selection splits a dependency; include both tasks")
+		}
+	}
+	var ids []string
+	var raw string
+	if err := tx.QueryRowContext(ctx, `SELECT json_group_array(task_uuid ORDER BY task_uuid) FROM linear_restricted_tasks WHERE batch_id=?`, batch).Scan(&raw); err != nil {
+		return empty, err
+	}
+	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+		return empty, err
+	}
+	if len(restricted) > 0 && !slices.Equal(ids, restricted) {
+		if newFreeze == 1 {
+			return empty, errors.New("expected distinct unlinked artifact tasks from this project only")
+		}
+		return empty, errors.New("cannot change artifact selection after freeze")
+	}
+	for _, id := range ids {
+		task, err := getTask(ctx, tx, id)
+		if err != nil {
+			return empty, err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id,task_uuid,version,action,actor_user_id,COALESCE(actor_name,''),changes,created_at FROM task_events WHERE task_uuid=? ORDER BY id`, id)
+		if err != nil {
+			return empty, err
+		}
+		history, err := scanEvents(rows)
+		rows.Close()
+		if err != nil {
+			return empty, err
+		}
+		r.Restricted = append(r.Restricted, RestrictedTask{Task: task, History: history})
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.task_uuid,e.version,e.action,e.actor_user_id,COALESCE(e.actor_name,''),e.changes,e.created_at
  FROM task_events e JOIN linear_issues i ON i.task_uuid=e.task_uuid WHERE i.batch_id=? AND e.version>i.baseline ORDER BY e.id`, batch)

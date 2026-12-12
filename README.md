@@ -380,7 +380,8 @@ The Go server binary accepts a **prepared JSON batch**, not a raw Linear export.
 
 1. Copy the [synthetic example](cmd/server/testdata/linear-demo.json) into the private directory. Set `project_id` to an existing test project UUID. The example needs a `reviewer` account with write access. Omit `owner` to leave a task unclaimed while preserving the original `assignee`.
 2. Include only selected issues from one workspace. Keep the immutable source `id`, uppercase `identifier`, original `url` and `state`, plus the mapped TaskAgent `status`. List prerequisites by PAJ number in `depends_on` and include them in the same batch. Supply decision comments oldest first with source IDs, authors, RFC 3339 timestamps and links. Keep deferred work outside the batch.
-3. Preview and compare the ID mapping before applying. Preview rolls back the task writes. `--apply` commits the whole batch or none. Repeating the same batch returns its mapping without replacing later edits. A changed batch under the same ID is refused.
+3. For each `evidence` entry, supply a unique `id` within the issue, a stable HTTPS `url` without embedded credentials or query parameters, a short `text` description, `date` (`YYYY-MM-DD`), `locator` (page, message or timestamp) and `format` (`original` or `transcript`). Use references only. The importer creates searchable source records without fetching files, granting access or inferring a passing test.
+4. Preview and compare the ID mapping before applying. Preview rolls back the task writes. `--apply` commits the whole batch or none. Repeating the same batch returns its mapping without replacing later edits. A changed batch under the same ID is refused.
 
 ```bash
 export TASKAGENT_DB_PATH=/private/test/pilot.db
@@ -396,7 +397,17 @@ Imported tasks stay in their original project and cannot be deleted. Dependencie
 ./taskagent-server linear-rollback synthetic-pilot /private/test/changes.json
 ```
 
-For an eventual approved cutover, the operator must stop edits in Linear before enabling edits here. To switch back, freeze TaskAgent first, reconcile each exported event against its original issue, and verify the result before resuming writes in Linear. Keep work without a Linear slot in a restricted artifact. TaskAgent does not enforce locks in Linear.
+**For new work without a Linear issue, choose the fallback tasks before the first rollback.** Instead of the command above, repeat `--artifact-task` for each reviewed TaskAgent UUID. This also freezes those tasks. The selection cannot change afterward. Retries with no flags reuse it. The operator must include both ends of each dependency. The command rejects tasks from other projects, prior project transfers and tasks already linked to Linear. It never selects all project tasks automatically.
+
+```bash
+./taskagent-server linear-rollback synthetic-pilot /private/test/changes.json --artifact-task "$task_id"
+```
+
+Rehearse reconciliation against a private copy of the input:
+
+1. Match each change's `task_id` through `mapping` to the immutable `source_id`. Check the PAJ number and start at `baseline + 1` for each task. Stop on a missing version, mismatched previous value or unknown change. Apply each event once in order, preserving its author, time and evidence references. Verify the copy against the frozen handoff and history.
+2. For each `restricted_tasks` entry, restore only its `task` and ordered `history` to an explicitly restricted artifact. Verify the latest plan, decisions and evidence links with an authorized reader and check that an unauthorized reader is denied. The command writes a private local file (0600). It does not publish an artifact or manage external permissions.
+3. For any separately approved cutover, stop edits in Linear before enabling edits here. To switch back, freeze TaskAgent first and verify reconciliation before resuming writes in Linear. TaskAgent does not enforce locks in Linear.
 
 ## Contributing
 
