@@ -1,0 +1,9 @@
+{
+  "targets": {
+    "default": {
+      "on": "nulad/ppn-task",
+      "name": "taskagent",
+      "branch": "main"
+    }
+  }
+}
