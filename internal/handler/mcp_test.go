@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,35 @@ func (h *e2eHarness) connectMCP(t *testing.T) *mcp.ClientSession {
 	}
 	t.Cleanup(func() { session.Close() })
 	return session
+}
+
+func TestMCPDeploymentHost(t *testing.T) {
+	for _, tc := range []struct {
+		deployment, host string
+		want             int
+	}{
+		{"pilot.example", "pilot.example", 200},
+		{"pilot.example", "other.example", 403},
+		{"", "pilot.example", 403},
+	} {
+		s := httptest.NewServer(NewMCPHandler(nil, nil, tc.deployment))
+		t.Cleanup(s.Close)
+		req, err := http.NewRequest("POST", s.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","method":"tools/list","id":1}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = tc.host
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := s.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Fatalf("deployment %q host %q: got %d, want %d", tc.deployment, tc.host, resp.StatusCode, tc.want)
+		}
+	}
 }
 
 func TestMCPHandoff(t *testing.T) {

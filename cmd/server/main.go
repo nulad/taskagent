@@ -9,6 +9,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -80,7 +81,11 @@ func runServer(cfg config.Config) error {
 	handler.RegisterProjectRoutes(protectedMux, projectHandler)
 	handler.RegisterTaskRoutes(protectedMux, taskHandler)
 	handler.RegisterAuthRoutes(protectedMux, authHandler)
-	protectedMux.Handle("/mcp", handler.NewMCPHandler(projectService, taskService))
+	deployment, err := url.Parse(os.Getenv("AMP_DEPLOYMENT_URL"))
+	if err != nil {
+		return fmt.Errorf("invalid AMP_DEPLOYMENT_URL: %w", err)
+	}
+	protectedMux.Handle("/mcp", handler.NewMCPHandler(projectService, taskService, deployment.Host))
 
 	protectedAPI := middleware.AuthMiddleware(appStore)(protectedMux)
 	mux.Handle("/", protectedAPI)

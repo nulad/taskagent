@@ -63,7 +63,7 @@ type eventList struct {
 	Events []model.TaskEvent `json:"events"`
 }
 
-func NewMCPHandler(projects *service.ProjectService, tasks *service.TaskService) http.Handler {
+func NewMCPHandler(projects *service.ProjectService, tasks *service.TaskService, deploymentHost string) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "taskagent", Version: "1"}, nil)
 	addTool(server, "list_projects", "List accessible projects and their IDs.", func(ctx context.Context, _ struct{}) (projectList, error) {
 		rows, err := projects.ListProjects(ctx)
@@ -115,7 +115,22 @@ func NewMCPHandler(projects *service.ProjectService, tasks *service.TaskService)
 	addTool(server, "record_note", "Append a free-form note to task_history only. Use update_handoff for deduplicated sources, decisions, approvals and proof. Each successful note adds a new entry.", func(ctx context.Context, in noteInput) (model.Task, error) {
 		return tasks.AddNote(ctx, in.ID, in.Version, in.Kind, in.Text, in.Source)
 	})
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 1 << 20})
+	// The Box router connects over loopback but preserves the deployment Host.
+	// On a Box require that exact host instead of the SDK's localhost-only rule.
+	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+		Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 1 << 20,
+		DisableLocalhostProtection: deploymentHost != "",
+	})
+	if deploymentHost == "" {
+		return transport
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != deploymentHost {
+			writeError(w, http.StatusForbidden, "unexpected deployment host")
+			return
+		}
+		transport.ServeHTTP(w, r)
+	})
 }
 
 func addTool[In, Out any](server *mcp.Server, name, description string, call func(context.Context, In) (Out, error)) {

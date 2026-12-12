@@ -77,7 +77,7 @@ func openE2EServer(t *testing.T, dbPath, apiKey string) *e2eHarness {
 	RegisterProjectRoutes(protectedMux, projectHandler)
 	RegisterTaskRoutes(protectedMux, taskHandler)
 	RegisterAuthRoutes(protectedMux, authHandler)
-	protectedMux.Handle("/mcp", NewMCPHandler(projectService, taskService))
+	protectedMux.Handle("/mcp", NewMCPHandler(projectService, taskService, ""))
 
 	protectedAPI := middleware.AuthMiddleware(appStore)(protectedMux)
 	mux.Handle("/", protectedAPI)
