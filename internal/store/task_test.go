@@ -12,7 +12,7 @@ import (
 
 func TestTaskStore_FullCRUDCycle(t *testing.T) {
 	s := newTestStore(t)
-	ctx := context.Background()
+	ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
 
 	projectID, err := s.CreateProject(ctx, &model.Project{Name: "Task CRUD Project"})
 	if err != nil {
@@ -79,7 +79,7 @@ func TestTaskStore_FullCRUDCycle(t *testing.T) {
 
 func TestTaskStore_ListTasks_WithFilters(t *testing.T) {
 	s := newTestStore(t)
-	ctx := context.Background()
+	ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
 
 	projectA, err := s.CreateProject(ctx, &model.Project{Name: "List Project A"})
 	if err != nil {
@@ -168,7 +168,7 @@ func TestTaskStore_ListTasks_WithFilters(t *testing.T) {
 
 func TestTaskStore_UpdateTask_RejectsStaleVersion(t *testing.T) {
 	s := newTestStore(t)
-	ctx := model.WithActor(context.Background(), model.Actor{ID: 7, Name: "agent-a"})
+	ctx := model.WithActor(context.Background(), model.Actor{ID: 7, Name: "agent-a", IsAdmin: true})
 
 	projectID, err := s.CreateProject(ctx, &model.Project{Name: "Version Project"})
 	if err != nil {

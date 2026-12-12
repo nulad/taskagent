@@ -37,7 +37,14 @@ func (s *ProjectService) CreateProject(ctx context.Context, project *model.Proje
 	return id, nil
 }
 
+func (s *ProjectService) SetRole(ctx context.Context, id, name string, role store.Role) error {
+	return s.store.SetRole(ctx, id, name, role)
+}
+
 func (s *ProjectService) GetProject(ctx context.Context, id string) (model.Project, error) {
+	if err := s.store.RequireProject(ctx, id, store.Read); err != nil {
+		return model.Project{}, err
+	}
 	project, err := s.store.GetProject(ctx, id)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to get project", err, slog.String("id", id))
@@ -47,6 +54,9 @@ func (s *ProjectService) GetProject(ctx context.Context, id string) (model.Proje
 }
 
 func (s *ProjectService) UpdateProject(ctx context.Context, project *model.Project) error {
+	if err := s.store.RequireProject(ctx, project.ID, store.Admin); err != nil {
+		return err
+	}
 	err := s.store.UpdateProject(ctx, project)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to update project", err, slog.String("id", project.ID))
@@ -56,6 +66,9 @@ func (s *ProjectService) UpdateProject(ctx context.Context, project *model.Proje
 }
 
 func (s *ProjectService) DeleteProject(ctx context.Context, id string) error {
+	if err := s.store.RequireProject(ctx, id, store.Admin); err != nil {
+		return err
+	}
 	tasks, err := s.store.ListTasks(ctx, model.TaskFilter{ProjectID: &id})
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to list tasks for project", err, slog.String("project_id", id))

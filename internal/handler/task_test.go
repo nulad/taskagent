@@ -41,7 +41,7 @@ func newTaskHandlerTestServer(t *testing.T) (*httptest.Server, *store.Store) {
 	mux := http.NewServeMux()
 	RegisterTaskRoutes(mux, h)
 
-	server := httptest.NewServer(mux)
+	server := adminTestServer(t, s, mux)
 	t.Cleanup(server.Close)
 
 	return server, s

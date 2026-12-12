@@ -56,13 +56,13 @@ func (s *Store) ValidateKey(ctx context.Context, rawKey string) (model.ApiKey, e
 
 	hashed := hashKey(rawKey)
 	query := `
-		SELECT k.id, COALESCE(k.label, ''), k.user_id, u.name, k.created_at
+		SELECT k.id, COALESCE(k.label, ''), k.user_id, u.name, k.created_at, u.is_admin
 		FROM api_keys k
 		JOIN users u ON u.id = k.user_id
-		WHERE k.key_hash = ?
+		WHERE k.key_hash = ? AND u.active
 	`
 	var apiKey model.ApiKey
-	err := s.DB.QueryRowContext(ctx, query, hashed).Scan(&apiKey.ID, &apiKey.Label, &apiKey.UserID, &apiKey.UserName, &apiKey.CreatedAt)
+	err := s.DB.QueryRowContext(ctx, query, hashed).Scan(&apiKey.ID, &apiKey.Label, &apiKey.UserID, &apiKey.UserName, &apiKey.CreatedAt, &apiKey.IsAdmin)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			logging.LogWithError(ctx, s.logger, "API key not found", err)

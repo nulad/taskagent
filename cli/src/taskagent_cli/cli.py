@@ -93,9 +93,9 @@ def whoami(output_format: str) -> None:
     require_auth_config(config)
 
     client = TaskAgentClient(config.server, config.api_key, config.timeout)
-    result = client.request("GET", "/auth/keys")
+    result = client.request("GET", "/auth/me")
     if output_format == "human":
-        click.echo(render_auth_key_detail(result or []))
+        click.echo(render_auth_key_detail([result]))
     else:
         print_json(result)
 

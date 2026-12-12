@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -197,6 +198,5 @@ func runSeed(cfg config.Config, args []string) error {
 		return err
 	}
 
-	logger.Info("seed completed", "user", *userName, "key", rawKey)
-	return nil
+	return json.NewEncoder(os.Stdout).Encode(map[string]string{"user": *userName, "key": rawKey})
 }

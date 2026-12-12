@@ -73,7 +73,11 @@ func seedApiKey(t *testing.T, s *store.Store, label string, userID int64) (int64
 func seedBootstrap(t *testing.T, s *store.Store) *authHandlerSeed {
 	t.Helper()
 
-	userID := seedUser(t, s, "bootstrap")
+	user, err := s.CreateUser(context.Background(), "bootstrap", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID := user.ID
 	keyID, raw := seedApiKey(t, s, "bootstrap", userID)
 	return &authHandlerSeed{
 		bootstrapRawKey: raw,

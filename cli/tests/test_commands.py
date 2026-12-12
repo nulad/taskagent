@@ -254,14 +254,12 @@ def test_whoami_human_format() -> None:
     runner = CliRunner()
     with patch("taskagent_cli.api.TaskAgentClient") as mock_client_cls:
         mock_client = mock_client_cls.return_value
-        mock_client.request.return_value = [
-            {
-                "id": 1,
-                "label": "my-key",
-                "user_name": "alice",
-                "created_at": "2024-01-01T00:00:00Z",
-            }
-        ]
+        mock_client.request.return_value = {
+            "id": 1,
+            "label": "my-key",
+            "user_name": "alice",
+            "created_at": "2024-01-01T00:00:00Z",
+        }
 
         with patch("taskagent_cli.config.load_config") as mock_load:
             mock_config = Config(
@@ -273,6 +271,7 @@ def test_whoami_human_format() -> None:
             mock_load.return_value = mock_config
 
             result = runner.invoke(main, ["whoami", "--format", "human"])
+            mock_client.request.assert_called_once_with("GET", "/auth/me")
             assert result.exit_code == 0
             assert "my-key" in result.output
             assert "alice" in result.output

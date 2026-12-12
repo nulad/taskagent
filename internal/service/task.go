@@ -57,6 +57,9 @@ func (s *TaskService) MoveTask(ctx context.Context, id string, newStatus model.T
 }
 
 func (s *TaskService) CreateTask(ctx context.Context, task *model.Task) error {
+	if err := s.store.RequireProject(ctx, task.ProjectID, store.Write); err != nil {
+		return err
+	}
 	_, err := s.store.GetProject(ctx, task.ProjectID)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to get project for task", err, slog.String("project_id", task.ProjectID))
@@ -71,9 +74,16 @@ func (s *TaskService) CreateTask(ctx context.Context, task *model.Task) error {
 	return nil
 }
 func (s *TaskService) GetTask(ctx context.Context, id string) (model.Task, error) {
+	return s.taskFor(ctx, id, store.Read)
+}
+
+func (s *TaskService) taskFor(ctx context.Context, id string, role store.Role) (model.Task, error) {
 	task, err := s.store.GetTask(ctx, id)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to get task", err, slog.String("task_id", id))
+		return model.Task{}, err
+	}
+	if err := s.store.RequireProject(ctx, task.ProjectID, role); err != nil {
 		return model.Task{}, err
 	}
 	return task, nil
@@ -93,7 +103,7 @@ func (s *TaskService) ListTasks(ctx context.Context, filter model.TaskFilter) ([
 // if the task changed since patch.Version, or, when patch.Version is nil,
 // since this call read it.
 func (s *TaskService) UpdateTask(ctx context.Context, id string, patch model.TaskPatch) (model.Task, error) {
-	current, err := s.store.GetTask(ctx, id)
+	current, err := s.taskFor(ctx, id, store.Write)
 	if err != nil {
 		return model.Task{}, err
 	}
@@ -108,6 +118,9 @@ func (s *TaskService) UpdateTask(ctx context.Context, id string, patch model.Tas
 	next := current
 	changes := map[string]model.FieldChange{}
 	if patch.ProjectID != nil && *patch.ProjectID != current.ProjectID {
+		if err := s.store.RequireProject(ctx, *patch.ProjectID, store.Write); err != nil {
+			return model.Task{}, err
+		}
 		if _, err := s.store.GetProject(ctx, *patch.ProjectID); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return model.Task{}, store.ErrInvalidInput
@@ -163,6 +176,9 @@ func (s *TaskService) ListTaskEvents(ctx context.Context, id string) ([]model.Ta
 }
 
 func (s *TaskService) DeleteTask(ctx context.Context, id string) error {
+	if _, err := s.taskFor(ctx, id, store.Write); err != nil {
+		return err
+	}
 	err := s.store.DeleteTask(ctx, id)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to delete task", err, slog.String("task_id", id))

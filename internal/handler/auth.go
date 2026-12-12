@@ -20,9 +20,50 @@ func NewAuthHandler(store *store.Store, logger *slog.Logger) *AuthHandler {
 }
 
 func RegisterAuthRoutes(mux *http.ServeMux, handler *AuthHandler) {
-	mux.HandleFunc("POST /auth/keys", handler.handleCreate)
-	mux.HandleFunc("GET /auth/keys", handler.handleGet)
-	mux.HandleFunc("DELETE /auth/keys/{id}", handler.handleDelete)
+	mux.HandleFunc("POST /auth/keys", serverAdmin(handler.handleCreate))
+	mux.HandleFunc("GET /auth/keys", serverAdmin(handler.handleGet))
+	mux.HandleFunc("DELETE /auth/keys/{id}", serverAdmin(handler.handleDelete))
+	mux.HandleFunc("POST /auth/users", serverAdmin(handler.handleCreateUser))
+	mux.HandleFunc("GET /auth/me", func(w http.ResponseWriter, r *http.Request) {
+		key, ok := middleware.GetApiKey(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "missing API key")
+			return
+		}
+		writeJSON(w, http.StatusOK, key)
+	})
+}
+
+func serverAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key, ok := middleware.GetApiKey(r.Context())
+		if !ok || !key.IsAdmin {
+			writeError(w, http.StatusForbidden, "server admin required")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (h *AuthHandler) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if readJSON(r, &req) != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	user, err := h.store.CreateUser(r.Context(), req.Name, false)
+	switch {
+	case errors.Is(err, store.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "name is required")
+	case errors.Is(err, store.ErrUserExists):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "failed to create user")
+	default:
+		writeJSON(w, http.StatusCreated, user)
+	}
 }
 
 type createApiKeyRequest struct {

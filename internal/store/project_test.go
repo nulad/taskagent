@@ -299,7 +299,7 @@ func TestProjectStore_ListProjects(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newTestStore(t)
-			ctx := context.Background()
+			ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
 
 			if tt.setup != nil {
 				deletedID, err := tt.setup(s, ctx)

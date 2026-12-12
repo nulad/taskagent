@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -986,4 +987,103 @@ func TestTaskConcurrentEditsE2E(t *testing.T) {
 	if history[2].Action != model.EventMoved || history[2].Changes["status"].From != "backlog" {
 		t.Fatalf("move event = %+v", history[2])
 	}
+}
+
+func TestProjectAccessE2E(t *testing.T) {
+	admin := newE2EServer(t)
+	account := func(name string) (*e2eHarness, int64) {
+		t.Helper()
+		admin.doJSONRequest(t, "POST", "/auth/users", map[string]string{"name": name}, 201, nil)
+		var key createApiKeyResponse
+		admin.doJSONRequest(t, "POST", "/auth/keys", createApiKeyRequest{UserName: name, Label: name}, 201, &key)
+		client := *admin
+		client.apiKey = key.Key
+		return &client, key.ID
+	}
+	runner, _ := account("runner")
+	orb, keyID := account("orb")
+	var me model.ApiKey
+	orb.doJSONRequest(t, "GET", "/auth/me", nil, 200, &me)
+	if me.ID != keyID || me.UserName != "orb" {
+		t.Fatal("wrong identity")
+	}
+	admin.assertJSONError(t, "POST", "/auth/users", map[string]string{"name": "orb"}, 409, "already exists")
+	var pilot, other model.Project
+	admin.doJSONRequest(t, "POST", "/projects", model.Project{Name: "pilot"}, 201, &pilot)
+	admin.doJSONRequest(t, "POST", "/projects", model.Project{Name: "other"}, 201, &other)
+	path := "/projects/" + pilot.ID
+	grant := func(c *e2eHarness, name, role string, want int) {
+		t.Helper()
+		c.doJSONRequest(t, "PUT", path+"/permissions", map[string]string{"user_name": name, "role": role}, want, nil)
+	}
+	runner.assertJSONError(t, "GET", path, nil, 404, "")
+	grant(admin, "runner", "write", 204)
+	grant(admin, "orb", "read", 204)
+	grant(runner, "runner", "admin", 403)
+	grant(admin, "orb", "invalid", 400)
+	var task, hidden model.Task
+	req := model.Task{ProjectID: pilot.ID, Title: "Synthetic handoff"}
+	runner.doJSONRequest(t, "POST", "/tasks", req, 201, &task)
+	admin.doJSONRequest(t, "POST", "/tasks", model.Task{ProjectID: other.ID, Title: "Other"}, 201, &hidden)
+	item := "/tasks/" + task.ID
+	var projects []model.Project
+	orb.doJSONRequest(t, "GET", "/projects", nil, 200, &projects)
+	if len(projects) != 1 || projects[0].ID != pilot.ID {
+		t.Fatal("unexpected projects")
+	}
+	var tasks []model.Task
+	orb.doJSONRequest(t, "GET", "/tasks?limit=1", nil, 200, &tasks)
+	if len(tasks) != 1 || tasks[0].ID != task.ID {
+		t.Fatal("unexpected page")
+	}
+	orb.doJSONRequest(t, "GET", "/tasks?project_id="+other.ID, nil, 200, &tasks)
+	if len(tasks) != 0 {
+		t.Fatal("unexpected filtered tasks")
+	}
+	orb.doJSONRequest(t, "GET", item, nil, 200, nil)
+	orb.assertJSONError(t, "POST", "/tasks", req, 403, "")
+	orb.assertJSONError(t, "PUT", item, map[string]any{"title": "edit", "version": 0}, 403, "")
+	orb.assertJSONError(t, "PATCH", item+"/move", map[string]string{"status": "todo"}, 403, "")
+	orb.assertJSONError(t, "DELETE", item, nil, 403, "")
+	runner.assertJSONError(t, "PUT", path, model.Project{Name: "rename"}, 403, "")
+	runner.assertJSONError(t, "DELETE", path, nil, 403, "")
+	runner.assertJSONError(t, "PUT", item, map[string]string{"project_id": other.ID}, 404, "")
+	runner.assertJSONError(t, "PUT", "/tasks/"+hidden.ID, map[string]string{"project_id": pilot.ID}, 404, "")
+	runner.assertJSONError(t, "GET", "/tasks/"+hidden.ID+"/history", nil, 404, "")
+	// An edit accompanying a transfer must not expose previous field values.
+	transferred := "/tasks/" + hidden.ID
+	admin.doJSONRequest(t, "PUT", transferred, map[string]string{"project_id": pilot.ID, "title": "Shared"}, 200, nil)
+	runner.doJSONRequest(t, "PATCH", transferred+"/move", map[string]string{"status": "todo"}, 200, nil)
+	var visible []model.TaskEvent
+	orb.doJSONRequest(t, "GET", transferred+"/history", nil, 200, &visible)
+	if len(visible) != 1 || visible[0].Action != model.EventMoved {
+		t.Fatal("unexpected history after transfer")
+	}
+	admin.doJSONRequest(t, "PUT", transferred, map[string]string{"project_id": other.ID}, 200, nil)
+	orb.assertJSONError(t, "GET", transferred+"/history", nil, 404, "")
+
+	grant(admin, "runner", "admin", 204)
+	runner.doJSONRequest(t, "PUT", path, model.Project{Name: "pilot renamed"}, 200, nil)
+	runner.assertJSONError(t, "POST", "/projects", model.Project{Name: "new"}, 403, "")
+	runner.assertJSONError(t, "POST", "/auth/users", map[string]string{"name": "new"}, 403, "")
+	runner.assertJSONError(t, "GET", "/auth/keys", nil, 403, "")
+	runner.assertJSONError(t, "POST", "/auth/keys", createApiKeyRequest{UserName: "runner", Label: "second"}, 403, "")
+	keyPath := "/auth/keys/" + strconv.FormatInt(keyID, 10)
+	runner.assertJSONError(t, "DELETE", keyPath, nil, 403, "")
+	grant(runner, "orb", "write", 204)
+	orb.doJSONRequest(t, "PUT", item, map[string]any{"title": "reviewed", "version": 1}, 200, nil)
+	orb.doJSONRequest(t, "DELETE", item, nil, 204, nil)
+	var events []model.TaskEvent
+	runner.doJSONRequest(t, "GET", item+"/history", nil, 200, &events)
+	if len(events) != 3 || events[0].ActorName != "runner" || events[1].ActorName != "orb" || events[2].Action != "deleted" {
+		t.Fatal("wrong handoff history")
+	}
+	grant(runner, "orb", "none", 204)
+	orb.assertJSONError(t, "GET", item+"/history", nil, 404, "")
+	orb.assertJSONError(t, "GET", path, nil, 404, "")
+	admin.doJSONRequest(t, "DELETE", keyPath, nil, 204, nil)
+	orb.assertJSONError(t, "GET", "/auth/me", nil, 401, "")
+	runner.doJSONRequest(t, "DELETE", path, nil, 204, nil)
+	runner.assertJSONError(t, "GET", item+"/history", nil, 404, "")
+	admin.doJSONRequest(t, "GET", item+"/history", nil, 200, nil)
 }

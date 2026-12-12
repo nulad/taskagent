@@ -20,7 +20,7 @@ func (s *Store) CreateUser(ctx context.Context, name string, isAdmin bool) (mode
 	currTimestamp := time.Now().UTC().Format(time.RFC3339)
 	query := `
 		INSERT INTO users (name, is_admin, created_at, updated_at)
-		VALUES (?,?,?,?)
+		VALUES (?,?,?,?) ON CONFLICT(name) DO NOTHING
 	`
 
 	res, err := s.DB.ExecContext(ctx, query, name, isAdmin, currTimestamp, currTimestamp)
@@ -29,6 +29,13 @@ func (s *Store) CreateUser(ctx context.Context, name string, isAdmin bool) (mode
 		return model.User{}, err
 	}
 
+	count, err := res.RowsAffected()
+	if err != nil {
+		return model.User{}, err
+	}
+	if count == 0 {
+		return model.User{}, ErrUserExists
+	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to get last insert ID", err)

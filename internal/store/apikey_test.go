@@ -49,6 +49,12 @@ func TestApiKeyStore_CreateAndValidate(t *testing.T) {
 	if got.CreatedAt == "" {
 		t.Fatal("ValidateKey() expected CreatedAt to be set")
 	}
+	if _, err := s.DB.Exec(`UPDATE users SET active = FALSE WHERE id = ?`, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ValidateKey(ctx, rawKey); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("inactive user: %v", err)
+	}
 }
 
 func TestApiKeyStore_ValidateKey_Errors(t *testing.T) {

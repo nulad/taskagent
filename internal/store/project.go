@@ -70,8 +70,13 @@ func (s *Store) ListProjects(ctx context.Context) ([]model.Project, error) {
 		FROM projects 
 		`
 
+	var args []any
+	if actor, _ := model.ActorFrom(ctx); !actor.IsAdmin {
+		query += " WHERE uuid IN " + readableProjects
+		args = append(args, actor.ID)
+	}
 	var projects []model.Project
-	rows, err := s.DB.QueryContext(ctx, query)
+	rows, err := s.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to list projects", err)
 		return nil, err

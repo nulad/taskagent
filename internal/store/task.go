@@ -80,14 +80,14 @@ func (s *Store) CreateTask(ctx context.Context, task *model.Task) error {
 		return err
 	}
 	task.Version = 1
-	if err := insertTaskEvent(ctx, tx, task.ID, 1, model.EventCreated, nil, currTimestamp); err != nil {
+	if err := insertTaskEvent(ctx, tx, task.ID, task.ProjectID, 1, model.EventCreated, nil, currTimestamp); err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to record task event", err, slog.String("task_id", task.ID))
 		return err
 	}
 	return tx.Commit()
 }
 
-func insertTaskEvent(ctx context.Context, tx *sql.Tx, taskID string, version int64, action string, changes map[string]model.FieldChange, at string) error {
+func insertTaskEvent(ctx context.Context, tx *sql.Tx, taskID, projectID string, version int64, action string, changes map[string]model.FieldChange, at string) error {
 	var actorID sql.NullInt64
 	var actorName sql.NullString
 	if a, ok := model.ActorFrom(ctx); ok {
@@ -103,9 +103,9 @@ func insertTaskEvent(ctx context.Context, tx *sql.Tx, taskID string, version int
 		changesJSON = sql.NullString{String: string(b), Valid: true}
 	}
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO task_events (task_uuid, version, action, actor_user_id, actor_name, changes, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		taskID, version, action, actorID, actorName, changesJSON, at,
+		INSERT INTO task_events (task_uuid, project_uuid, version, action, actor_user_id, actor_name, changes, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		taskID, projectID, version, action, actorID, actorName, changesJSON, at,
 	)
 	return err
 }
@@ -181,6 +181,10 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 
 	var conditions []string
 	var args []any
+	if actor, _ := model.ActorFrom(ctx); !actor.IsAdmin {
+		conditions = append(conditions, "t.project_uuid IN "+readableProjects)
+		args = append(args, actor.ID)
+	}
 
 	if filter.ProjectID != nil {
 		conditions = append(conditions, "t.project_uuid = ?")
@@ -328,7 +332,7 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 
 	task.Version = expectedVersion + 1
 	task.UpdatedAt = currTimestamp
-	if err := insertTaskEvent(ctx, tx, task.ID, task.Version, action, changes, currTimestamp); err != nil {
+	if err := insertTaskEvent(ctx, tx, task.ID, task.ProjectID, task.Version, action, changes, currTimestamp); err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to record task event", err, slog.String("task_id", task.ID))
 		return err
 	}
@@ -347,7 +351,14 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 	defer tx.Rollback()
 
 	var version int64
-	err = tx.QueryRowContext(ctx, "DELETE FROM tasks WHERE uuid = ? RETURNING version", id).Scan(&version)
+	var project string
+	query := "DELETE FROM tasks WHERE uuid = ?"
+	args := []any{id}
+	if actor, _ := model.ActorFrom(ctx); !actor.IsAdmin {
+		query += ` AND project_uuid IN (SELECT project_uuid FROM user_project_permissions WHERE user_id = ? AND can_read AND can_write)`
+		args = append(args, actor.ID)
+	}
+	err = tx.QueryRowContext(ctx, query+" RETURNING version, project_uuid", args...).Scan(&version, &project)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
@@ -357,7 +368,7 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 	}
 
 	currTimestamp := time.Now().UTC().Format(time.RFC3339)
-	if err := insertTaskEvent(ctx, tx, id, version+1, model.EventDeleted, nil, currTimestamp); err != nil {
+	if err := insertTaskEvent(ctx, tx, id, project, version+1, model.EventDeleted, nil, currTimestamp); err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to record task event", err, slog.String("task_id", id))
 		return err
 	}
@@ -367,11 +378,20 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 // ListTaskEvents returns a task's history, oldest first. It also returns the
 // history of deleted tasks.
 func (s *Store) ListTaskEvents(ctx context.Context, taskID string) ([]model.TaskEvent, error) {
-	rows, err := s.DB.QueryContext(ctx, `
+	query := `
 		SELECT id, task_uuid, version, action, actor_user_id, COALESCE(actor_name, ''), changes, created_at
 		FROM task_events
-		WHERE task_uuid = ?
-		ORDER BY id`, taskID)
+		WHERE task_uuid = ?`
+	args := []any{taskID}
+	if actor, _ := model.ActorFrom(ctx); !actor.IsAdmin {
+		// A transfer event may include old field values from both projects.
+		query = `WITH visible AS ` + readableProjects + query + `
+			AND (SELECT project_uuid FROM task_events WHERE task_uuid = ? ORDER BY id DESC LIMIT 1) IN visible
+			AND project_uuid IN visible
+			AND COALESCE(json_extract(changes, '$.project_id.from'),project_uuid) IN visible`
+		args = []any{actor.ID, taskID, taskID}
+	}
+	rows, err := s.DB.QueryContext(ctx, query+" ORDER BY id", args...)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to list task events", err, slog.String("task_id", taskID))
 		return nil, err

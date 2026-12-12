@@ -46,11 +46,11 @@ func (h *TaskHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 
 	err = h.service.CreateTask(r.Context(), &task)
 	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to create task",
-			"error", err,
-			"project_id", task.ProjectID,
-		)
-		writeError(w, http.StatusInternalServerError, "failed to create task")
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		h.writeTaskWriteError(w, r, task.ID, err, "failed to create task")
 		return
 	}
 
@@ -161,6 +161,8 @@ func (h *TaskHandler) handleMove(w http.ResponseWriter, r *http.Request) {
 func (h *TaskHandler) writeTaskWriteError(w http.ResponseWriter, r *http.Request, taskID string, err error, message string) {
 	var transition *service.InvalidTransitionError
 	switch {
+	case errors.Is(err, store.ErrPermissionDenied):
+		writeError(w, http.StatusForbidden, "project write access required")
 	case errors.As(err, &transition):
 		writeError(w, http.StatusUnprocessableEntity, transition.Error())
 	case errors.Is(err, store.ErrNotFound):
@@ -207,15 +209,7 @@ func (h *TaskHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 	err := h.service.DeleteTask(r.Context(), taskID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "task not found")
-			return
-		}
-		h.logger.ErrorContext(r.Context(), "failed to delete task",
-			"error", err,
-			"task_id", taskID,
-		)
-		writeError(w, http.StatusInternalServerError, "failed to delete task")
+		h.writeTaskWriteError(w, r, taskID, err, "failed to delete task")
 		return
 	}
 

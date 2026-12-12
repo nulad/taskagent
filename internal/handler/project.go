@@ -20,11 +20,36 @@ func NewProjectHandler(service *service.ProjectService, logger *slog.Logger) *Pr
 }
 
 func RegisterProjectRoutes(mux *http.ServeMux, handler *ProjectHandler) {
-	mux.HandleFunc("POST /projects", handler.handleCreate)
+	mux.HandleFunc("POST /projects", serverAdmin(handler.handleCreate))
+	mux.HandleFunc("PUT /projects/{id}/permissions", handler.handlePermission)
 	mux.HandleFunc("GET /projects/{id}", handler.handleGet)
 	mux.HandleFunc("PUT /projects/{id}", handler.handleUpdate)
 	mux.HandleFunc("DELETE /projects/{id}", handler.handleDelete)
 	mux.HandleFunc("GET /projects", handler.handleList)
+}
+
+func (h *ProjectHandler) handlePermission(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UserName string     `json:"user_name"`
+		Role     store.Role `json:"role"`
+	}
+	if readJSON(r, &req) != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	err := h.service.SetRole(r.Context(), pathParam(r, "id"), req.UserName, req.Role)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "project or user not found")
+	case errors.Is(err, store.ErrPermissionDenied):
+		writeError(w, http.StatusForbidden, "project admin required")
+	case errors.Is(err, store.ErrInvalidInput):
+		writeError(w, http.StatusBadRequest, "expected a non-admin user and role read, write, admin or none")
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "failed to change project access")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (h *ProjectHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
@@ -132,6 +157,10 @@ func (h *ProjectHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 	err = h.service.UpdateProject(r.Context(), &project)
 	if err != nil {
+		if errors.Is(err, store.ErrPermissionDenied) {
+			writeError(w, http.StatusForbidden, "project admin required")
+			return
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "project not found")
 		} else if errors.Is(err, store.ErrInvalidInput) {
@@ -168,6 +197,10 @@ func (h *ProjectHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 	err := h.service.DeleteProject(r.Context(), projectID)
 	var projectHasTasksErr *service.ProjectHasTasksError
 	if err != nil {
+		if errors.Is(err, store.ErrPermissionDenied) {
+			writeError(w, http.StatusForbidden, "project admin required")
+			return
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "project not found")
 			return

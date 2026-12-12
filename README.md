@@ -187,9 +187,28 @@ Core endpoints:
 | `PATCH` | `/tasks/{id}/move` | Move a task to another status; optional `version` |
 | `DELETE` | `/tasks/{id}` | Delete a task |
 | `GET` | `/tasks/{id}/history` | List who changed the task, when, and what changed |
-| `GET` | `/auth/keys` | List API keys |
-| `POST` | `/auth/keys` | Create an API key for an existing user |
-| `DELETE` | `/auth/keys/{id}` | Delete an API key |
+| `GET` | `/auth/me` | Show the current key's metadata and user (`taskagent whoami` returns one object) |
+| `POST` | `/auth/users` | Create a non-admin user (server admin) |
+| `GET` | `/auth/keys` | List key metadata (server admin) |
+| `POST` | `/auth/keys` | Issue a key for an existing user (server admin) |
+| `DELETE` | `/auth/keys/{id}` | Revoke another key (server admin) |
+| `PUT` | `/projects/{id}/permissions` | Replace or remove a user's role (project or server admin) |
+
+### Project access
+
+The bootstrap user is a server admin with access to all projects. Only server admins can create projects, create users or manage keys. **Existing keys for the bootstrap user still have full access.** Replace shared admin keys with separate users before giving agents access. Non-admin users start with no access unless they already have grants.
+
+For example, to give a runner and an orb separate identities on one project, send these requests once for `ppn-runner` and again for `ppn-orb`:
+
+1. `POST /auth/users` with `{"name":"ppn-runner"}`.
+2. `PUT /projects/{id}/permissions` with `{"user_name":"ppn-runner","role":"write"}`.
+3. `POST /auth/keys` with `{"user_name":"ppn-runner","label":"runner"}`. Save the returned key directly in that environment's secret store. Keep the admin key out of both environments.
+
+`read` permits listing and reading the project, its tasks and history. `write` also permits creating, editing, moving and deleting tasks. Transfers require write access to both projects. `admin` also permits managing project roles, editing the project and deleting it when empty. Set `none` to remove access for all of that user's keys on this project. Revoke a single key by its numeric ID to stop it working everywhere.
+
+Lists omit inaccessible projects before pagination. Direct requests for hidden resources return 404; insufficient rights within a visible project return 403. Revoked keys and inactive accounts return 401. History for tasks deleted before the access migration is visible only to server admins because the project cannot be verified.
+
+### Examples
 
 Create a project:
 

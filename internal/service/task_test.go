@@ -121,7 +121,7 @@ func TestTaskService_MoveTask_ValidTransitions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// arrange
 			svc, s := newTestService(t)
-			ctx := context.Background()
+			ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
 			projectID := seedProject(t, s)
 			taskID := seedTask(t, s, projectID, tt.from)
 
@@ -170,7 +170,7 @@ func TestTaskService_MoveTask_InvalidTransitions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// arrange
 			svc, s := newTestService(t)
-			ctx := context.Background()
+			ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
 			projectID := seedProject(t, s)
 			taskID := seedTask(t, s, projectID, tt.from)
 
@@ -202,7 +202,7 @@ func TestTaskService_MoveTask_TaskNotFound(t *testing.T) {
 
 func TestTaskService_CreateTask_ProjectExists(t *testing.T) {
 	svc, s := newTestService(t)
-	ctx := context.Background()
+	ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
 	projectID := seedProject(t, s)
 
 	task := &model.Task{
@@ -221,7 +221,7 @@ func TestTaskService_CreateTask_ProjectExists(t *testing.T) {
 
 func TestTaskService_CreateTask_ProjectMissing(t *testing.T) {
 	svc, s := newTestService(t)
-	ctx := context.Background()
+	ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
 	_ = seedProject(t, s)
 
 	task := &model.Task{

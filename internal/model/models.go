@@ -11,6 +11,7 @@ type Project struct {
 }
 
 type ApiKey struct {
+	IsAdmin   bool   `json:"-"`
 	ID        int64  `json:"id"`
 	Label     string `json:"label"`
 	UserID    int64  `json:"user_id"`
@@ -114,8 +115,9 @@ func ValidStatus(s string) bool {
 // Actor is the user making a request. The auth middleware puts it in the
 // request context so writes can record who made them.
 type Actor struct {
-	ID   int64
-	Name string
+	ID      int64
+	Name    string
+	IsAdmin bool
 }
 
 type actorCtxKey struct{}

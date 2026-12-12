@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nulad/taskagent/internal/middleware"
 	"github.com/nulad/taskagent/internal/model"
 	"github.com/nulad/taskagent/internal/service"
 	"github.com/nulad/taskagent/internal/store"
@@ -60,10 +61,19 @@ func newProjectHandlerTestServer(t *testing.T) (*httptest.Server, *store.Store) 
 	mux := http.NewServeMux()
 	RegisterProjectRoutes(mux, h)
 
-	server := httptest.NewServer(mux)
+	server := adminTestServer(t, s, mux)
 	t.Cleanup(server.Close)
 
 	return server, s
+}
+
+func adminTestServer(t *testing.T, s *store.Store, mux *http.ServeMux) *httptest.Server {
+	key := seedBootstrap(t, s).bootstrapRawKey
+	auth := middleware.AuthMiddleware(s)(mux)
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-API-Key", key)
+		auth.ServeHTTP(w, r)
+	}))
 }
 
 func seedProject(t *testing.T, s *store.Store, name string) string {

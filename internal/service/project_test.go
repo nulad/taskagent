@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -31,7 +30,7 @@ func newProjectTestService(t *testing.T) (*ProjectService, *store.Store) {
 
 func TestProjectService_DeleteProject_NoTasks(t *testing.T) {
 	svc, s := newProjectTestService(t)
-	ctx := context.Background()
+	ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
 
 	// Create a project
 	projectID := seedProject(t, s)
@@ -51,7 +50,7 @@ func TestProjectService_DeleteProject_NoTasks(t *testing.T) {
 
 func TestProjectService_DeleteProject_WithTasks(t *testing.T) {
 	svc, s := newProjectTestService(t)
-	ctx := context.Background()
+	ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
 
 	// Create a project
 	projectID := seedProject(t, s)
