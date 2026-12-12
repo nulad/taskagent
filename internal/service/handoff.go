@@ -68,6 +68,10 @@ func (s *TaskService) UpdateHandoff(ctx context.Context, id string, in model.Han
 }
 
 func validRecord(r model.Record) bool {
+	// Only the offline importer supplies provenance from the original system.
+	if r.SourceID != "" || r.SourceStatus != "" || r.SourceOwner != "" || r.SourceTime != "" {
+		return false
+	}
 	if strings.TrimSpace(r.Key) == "" || strings.TrimSpace(r.Key) != r.Key || strings.TrimSpace(r.Source) == "" || strings.TrimSpace(r.Text) == "" {
 		return false
 	}

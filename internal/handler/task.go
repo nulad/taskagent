@@ -210,6 +210,8 @@ func (h *TaskHandler) writeTaskWriteError(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "task not found")
 	case errors.Is(err, store.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid task data")
+	case errors.Is(err, store.ErrImportProtected):
+		writeError(w, http.StatusConflict, store.ErrImportProtected.Error())
 	case errors.Is(err, service.ErrRecordKey), errors.Is(err, service.ErrClaimed), errors.Is(err, store.ErrLinked), errors.Is(err, store.ErrLinearIdentity):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrConflict):

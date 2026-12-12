@@ -131,6 +131,8 @@ func addTool[In, Out any](server *mcp.Server, name, description string, call fun
 			err = service.ErrRecordKey
 		case errors.Is(err, store.ErrLinearIdentity):
 			err = store.ErrLinearIdentity
+		case errors.Is(err, store.ErrImportProtected):
+			err = store.ErrImportProtected
 		default:
 			err = errors.New("taskagent request failed")
 		}

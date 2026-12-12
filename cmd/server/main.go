@@ -37,6 +37,8 @@ func run(args []string) error {
 	switch args[0] {
 	case "seed":
 		return runSeed(cfg, args[1:])
+	case "linear-import", "linear-rollback":
+		return runLinear(cfg.DatabasePath, args, os.Stdout)
 	case "backup", "restore":
 		if len(args) != 2 || args[1] == "" {
 			return fmt.Errorf("usage: taskagent %s <snapshot.db>", args[0])
@@ -46,7 +48,7 @@ func run(args []string) error {
 		}
 		return store.Restore(args[1], cfg.DatabasePath)
 	default:
-		return fmt.Errorf("expected seed, backup, restore or no command to start the server")
+		return fmt.Errorf("expected seed, backup, restore, linear-import, linear-rollback or no command to start the server")
 	}
 }
 

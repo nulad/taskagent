@@ -45,24 +45,27 @@ func (s *Store) CreateTask(ctx context.Context, task *model.Task) error {
 		return ErrInvalidInput
 	}
 
-	tagsJSON, err := json.Marshal(task.Tags)
-	if err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to marshal task tags", err, slog.String("task_id", task.ID))
-		return err
-	}
-
-	query := `
-		INSERT INTO tasks (uuid, project_uuid, name, description, status_id, tags, version, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 
-		(SELECT id FROM statuses WHERE name = ?), 
-		?, 1, ?, ?)
-		`
-
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := insertTask(ctx, tx, task); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertTask(ctx context.Context, tx *sql.Tx, task *model.Task) error {
+	tagsJSON, err := json.Marshal(task.Tags)
+	if err != nil {
+		return err
+	}
+
+	query := `
+		INSERT INTO tasks (uuid, project_uuid, name, description, status_id, tags, version, created_at, updated_at, owner)
+		VALUES (?, ?, ?, ?, (SELECT id FROM statuses WHERE name = ?), ?, 1, ?, ?, NULLIF(?,''))
+		`
 
 	_, err = tx.ExecContext(
 		ctx,
@@ -75,17 +78,13 @@ func (s *Store) CreateTask(ctx context.Context, task *model.Task) error {
 		string(tagsJSON),
 		task.CreatedAt,
 		task.UpdatedAt,
+		task.Owner,
 	)
 	if err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to create task", err, slog.String("task_id", task.ID), slog.String("project_id", task.ProjectID))
 		return err
 	}
 	task.Version = 1
-	if err := insertTaskEvent(ctx, tx, task.ID, task.ProjectID, 1, model.EventCreated, nil, currTimestamp); err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to record task event", err, slog.String("task_id", task.ID))
-		return err
-	}
-	return tx.Commit()
+	return insertTaskEvent(ctx, tx, task.ID, task.ProjectID, 1, model.EventCreated, nil, task.CreatedAt)
 }
 
 func insertTaskEvent(ctx context.Context, tx *sql.Tx, taskID, projectID string, version int64, action string, changes map[string]model.FieldChange, at string) error {
@@ -344,6 +343,9 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 		return err
 	}
 	if rowsAffected == 0 {
+		if err := checkImport(ctx, tx, task.ID, task.ProjectID); err != nil {
+			return err
+		}
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM tasks WHERE uuid = ?)", task.ID).Scan(&exists); err != nil {
 			return err
@@ -369,6 +371,18 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 	if change, ok := changes["plan"]; ok {
 		if err := savePlan(ctx, tx, task, change.To); err != nil {
 			return err
+		}
+		// Every changed edge must be recoverable from one batch's mapping.
+		var crossesBatch bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM tasks t, json_each(t.plan,'$.depends_on') dep
+			WHERE t.uuid=? AND (SELECT batch_id FROM linear_issues WHERE task_uuid=t.uuid)
+			IS NOT (SELECT batch_id FROM linear_issues WHERE task_uuid=dep.value))`, task.ID).Scan(&crossesBatch)
+		if err != nil {
+			return err
+		}
+		if crossesBatch {
+			return ErrInvalidInput
 		}
 	}
 	task.Version = expectedVersion + 1
@@ -402,6 +416,9 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 	err = tx.QueryRowContext(ctx, query+" RETURNING version, project_uuid", args...).Scan(&version, &project)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			if err := checkImport(ctx, tx, id, ""); err != nil {
+				return err
+			}
 			return ErrNotFound
 		}
 		logging.LogWithError(ctx, s.logger, "failed to delete task", err, slog.String("task_id", id))
@@ -442,6 +459,10 @@ func (s *Store) ListTaskEvents(ctx context.Context, taskID string) ([]model.Task
 	}
 	defer rows.Close()
 
+	return scanEvents(rows)
+}
+
+func scanEvents(rows *sql.Rows) ([]model.TaskEvent, error) {
 	events := []model.TaskEvent{}
 	for rows.Next() {
 		var e model.TaskEvent

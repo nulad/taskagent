@@ -369,6 +369,32 @@ TASKAGENT_DB_PATH=/recovery/taskagent.db ./taskagent-server restore /backups/pil
 
 Use private directories outside the checkout. The [recovery guide](docs/0.1.0/deployment.md#10-backup-and-recovery) covers scheduling, off-host storage and checking access before reopening a restored server. Run `go test -count=1 -v ./cmd/server -run TestBackupRestore` for an isolated synthetic drill.
 
+## Rehearsing a Linear migration offline
+
+Run `go test -count=1 -v ./cmd/server -run TestLinearRehearsal` for a self-contained rehearsal with three synthetic issues in a temporary database. No Linear credentials, server or network connection are needed.
+
+The Go server binary accepts a **prepared JSON batch**, not a raw Linear export. These local operator commands bypass HTTP authentication and require filesystem access to the database. Never commit operational files. Use a private test directory, a separate database and a backup before upgrading. Opening the database runs pending schema migrations even during a preview.
+
+1. Copy the [synthetic example](cmd/server/testdata/linear-demo.json) into the private directory. Set `project_id` to an existing test project UUID. The example needs a `reviewer` account with write access. Omit `owner` to leave a task unclaimed while preserving the original `assignee`.
+2. Include only selected issues from one workspace. Keep the immutable source `id`, uppercase `identifier`, original `url` and `state`, plus the mapped TaskAgent `status`. List prerequisites by PAJ number in `depends_on` and include them in the same batch. Supply decision comments oldest first with source IDs, authors, RFC 3339 timestamps and links. Keep deferred work outside the batch.
+3. Preview and compare the ID mapping before applying. Preview rolls back the task writes. `--apply` commits the whole batch or none. Repeating the same batch returns its mapping without replacing later edits. A changed batch under the same ID is refused.
+
+```bash
+export TASKAGENT_DB_PATH=/private/test/pilot.db
+./taskagent-server linear-import /private/test/batch.json
+./taskagent-server linear-import --apply /private/test/batch.json
+```
+
+Imported tasks stay in their original project and cannot be deleted. Dependencies cannot cross the batch boundary. Compare `taskagent list --query PAJ-275` and `taskagent handoff <task-id>` with the input before simulating any edits.
+
+**Rollback freezes the batch and exports changes for manual reconciliation.** It does not overwrite Linear or delete TaskAgent history. The command writes a new private file containing the ID mapping, baseline versions, freeze time and subsequent events in order. Unrelated tasks stay writable and are excluded. If publication fails after freezing, retry with a fresh filename. Neither retrying the import nor repeating rollback reopens the batch.
+
+```bash
+./taskagent-server linear-rollback synthetic-pilot /private/test/changes.json
+```
+
+For an eventual approved cutover, the operator must stop edits in Linear before enabling edits here. To switch back, freeze TaskAgent first, reconcile each exported event against its original issue, and verify the result before resuming writes in Linear. Keep work without a Linear slot in a restricted artifact. TaskAgent does not enforce locks in Linear.
+
 ## Contributing
 
 Clone the repository and run the test suite before opening a pull request:

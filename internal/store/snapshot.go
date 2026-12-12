@@ -57,8 +57,6 @@ func checkSidecars(path string) error {
 	return nil
 }
 
-// Stage on the destination filesystem. Linking publishes a complete, private
-// file atomically and fails if another process already created the target.
 func publishDatabase(destination string, fill func(*os.File) error) error {
 	path, err := filepath.Abs(destination)
 	if err != nil {
@@ -67,13 +65,27 @@ func publishDatabase(destination string, fill func(*os.File) error) error {
 	if err := checkSidecars(path); err != nil {
 		return err
 	}
+	return publishPrivate(path, func(f *os.File) error {
+		if err := fill(f); err != nil {
+			return err
+		}
+		if err := verifySnapshot(f.Name()); err != nil {
+			return fmt.Errorf("invalid Taskagent snapshot: %w", err)
+		}
+		return nil
+	})
+}
+
+// Stage on the destination filesystem. Linking publishes a complete, private
+// file atomically and fails if another process already created the target.
+func publishPrivate(path string, fill func(*os.File) error) error {
 	if _, err := os.Lstat(path); err == nil {
 		return fmt.Errorf("destination %s: %w", path, os.ErrExist)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".taskagent-*.db")
+	f, err := os.CreateTemp(dir, ".taskagent-*")
 	if err != nil {
 		return err
 	}
@@ -81,9 +93,6 @@ func publishDatabase(destination string, fill func(*os.File) error) error {
 	defer f.Close()
 	if err := fill(f); err != nil {
 		return err
-	}
-	if err := verifySnapshot(f.Name()); err != nil {
-		return fmt.Errorf("invalid Taskagent snapshot: %w", err)
 	}
 	if err := f.Sync(); err != nil {
 		return err
@@ -142,7 +151,7 @@ func verifySnapshot(path string) error {
 			return fmt.Errorf("missing migration %s", file.Name())
 		}
 	}
-	for _, table := range []string{"projects", "tasks", "statuses", "users", "api_keys", "user_project_permissions", "task_events"} {
+	for _, table := range []string{"projects", "tasks", "statuses", "users", "api_keys", "user_project_permissions", "task_events", "linear_batches", "linear_issues"} {
 		var exists bool
 		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)", table).Scan(&exists); err != nil {
 			return err
