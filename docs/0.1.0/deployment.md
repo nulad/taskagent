@@ -40,7 +40,7 @@ docker build -t taskagent:local .
 ```
 
 This produces a multi-stage build output: a static Go binary in a minimal
-Alpine runtime image running as non-root user `appuser` (uid 100 / gid 101).
+Alpine runtime image running as non-root user `appuser` in `appgroup`.
 
 ---
 
@@ -81,45 +81,36 @@ Common registry options:
 
    ```bash
    # Option A — clone the full repo
-   git clone https://github.com/your-org/taskagent.git
+   git clone https://github.com/nulad/taskagent.git
    cd taskagent
 
    # Option B — copy only what's needed (Dockerfile, docker-compose.yml, Makefile)
    # Use rsync, scp, or a CI artifact
    ```
 
-3. **Create the data directory** for SQLite persistence:
+3. **Select the image** on the host. Build from a full checkout or tag the pulled release for the supplied Compose file:
+
+   ```bash
+   make docker-build
+   # Or, for a registry release:
+   docker pull registry.example.com/your-org/taskagent:latest
+   docker tag registry.example.com/your-org/taskagent:latest taskagent:local
+   ```
+
+4. **Prepare SQLite storage.** This sets ownership using the selected image and tests writing to `./data` as `appuser`. Stop if either check fails.
 
    ```bash
    make data-dir
-   ```
-
-   This command:
-   - Creates `./data` directory with correct ownership
-   - Sets permissions so `appuser` (uid 100 / gid 101) can write to SQLite
-
-4. **Verify the image pulls correctly** (if using a remote image):
-
-   ```bash
-   docker pull registry.example.com/your-org/taskagent:latest
    ```
 
 ---
 
 ## 4. Start the Service
 
-Start the container using Docker Compose. The `compose-up` target handles
-building the local image and starting the service:
+Start the image selected above in the background:
 
 ```bash
-# Build locally and start in the foreground with Makefile
-make compose-up
-
-# Or build locally and start directly in detached mode
-docker compose up --build -d
-
-# If deploying an image already pushed to a registry
-docker compose pull && docker compose up -d
+docker compose up --no-build -d
 ```
 
 The service will:
@@ -167,7 +158,7 @@ services:
 Then restart:
 
 ```bash
-make compose-up
+docker compose up --no-build -d
 ```
 
 ---
@@ -178,7 +169,7 @@ Before the service can accept authenticated requests, you must create the first
 API key. Use the `seed` subcommand:
 
 ```bash
-USER=admin LABEL=bootstrap make compose-run-seed
+SEED_USER=admin LABEL=bootstrap make compose-run-seed
 
 # Or directly
 docker compose run --rm taskagent seed --user admin --label bootstrap
@@ -190,9 +181,11 @@ This command:
 - Creates the first API key for the specified user
 - Prints the generated key to stdout — **copy it immediately**, it will not be shown again
 
-After bootstrapping, include the key in the `X-API-Key` header for protected API calls:
+Seed creates an administrator and key only. Create the first project once, then list projects using the key:
 
 ```bash
+curl -fsS -H "X-API-Key: <your-api-key>" -H 'Content-Type: application/json' \
+  -d '{"name":"default"}' http://localhost:8080/projects
 curl -H "X-API-Key: <your-api-key>" http://localhost:8080/projects
 ```
 
@@ -203,10 +196,7 @@ curl -H "X-API-Key: <your-api-key>" http://localhost:8080/projects
 Confirm the service is running and healthy:
 
 ```bash
-make compose-smoke
-
-# Or directly
-curl -s http://localhost:8080/health
+curl -fsS http://localhost:8080/health
 ```
 
 Expected response:
@@ -241,14 +231,12 @@ docker compose logs --tail=100 taskagent
 
 ## 9. Restart the Service
 
-After configuration changes or image updates:
+After configuration changes, or after selecting the new image as in step 3:
 
 ```bash
-# Restart in place (preserves data)
-make compose-down && make compose-up
-
-# Pull a new image and restart
-make compose-up
+make compose-down
+make data-dir
+docker compose up --no-build -d
 ```
 
 To stop completely:
@@ -301,17 +289,12 @@ For an Amp Box, `.amp/box.yaml` builds only the server binary and points the ser
 The host-side `./data` directory must be writable by the container's `appuser`.
 
 ```bash
-make data-dir
 make compose-down
-make compose-up
+make data-dir
+docker compose up --no-build -d
 ```
 
-If the issue persists, fix ownership manually:
-
-```bash
-docker run --rm -v $(pwd)/data:/data alpine:3.20 chown 100:101 /data
-make compose-up
-```
+If the check fails, inspect the mount and existing database file permissions against `docker run --rm --entrypoint id taskagent:local`. Do not guess numeric user IDs.
 
 ### Container exits immediately
 
@@ -325,14 +308,7 @@ Ensure the image tag in `docker-compose.yml` matches the image you pushed or bui
 
 ### Port already in use
 
-Change the listen address in environment variables:
-
-```bash
-# In .env or docker-compose.yml
-TASKAGENT_LISTEN_ADDR=:9090
-```
-
-Then update the `ports` mapping in `docker-compose.yml`:
+Keep the container listening on 8080. Change only the host port in `docker-compose.yml`:
 
 ```yaml
 ports:
@@ -342,7 +318,7 @@ ports:
 Restart:
 
 ```bash
-make compose-up
+docker compose up --no-build -d
 ```
 
 ### High disk usage from logs
@@ -370,6 +346,6 @@ services:
 | `make compose-up` | Build local image and start service |
 | `make compose-down` | Stop service (data preserved) |
 | `make compose-logs` | Stream logs |
-| `make compose-smoke` | Run smoke test (health check + API round-trip) |
-| `USER=admin LABEL=bootstrap make compose-run-seed` | Create first API key |
+| `make compose-smoke` | Test a disposable build with its own volume and loopback port. Requires a full checkout, curl and jq. |
+| `SEED_USER=admin LABEL=bootstrap make compose-run-seed` | Create first API key |
 | `curl -s http://localhost:8080/health` | Health check |

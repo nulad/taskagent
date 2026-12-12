@@ -266,7 +266,12 @@ func (h *TaskHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.service.DeleteTask(r.Context(), taskID)
+	version, err := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
+	if err != nil || version < 1 {
+		writeError(w, http.StatusBadRequest, service.ErrVersionRequired.Error())
+		return
+	}
+	err = h.service.DeleteTask(r.Context(), taskID, version)
 	if err != nil {
 		h.writeTaskWriteError(w, r, taskID, err, "failed to delete task")
 		return

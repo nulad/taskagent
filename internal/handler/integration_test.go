@@ -554,7 +554,7 @@ func TestTaskDeleteWorkflowCleanupE2E(t *testing.T) {
 
 	// 3. Delete each task with DELETE /tasks/{id} and assert 204
 	for _, task := range tasks {
-		h.doNoContentRequest(t, "DELETE", "/tasks/"+task.ID, nil, http.StatusNoContent)
+		h.doNoContentRequest(t, "DELETE", "/tasks/"+task.ID+"?version="+strconv.FormatInt(task.Version, 10), nil, http.StatusNoContent)
 	}
 
 	// 4. Fetch one deleted task and assert 404 with a JSON error body
@@ -1048,7 +1048,7 @@ func TestProjectAccessE2E(t *testing.T) {
 	orb.assertJSONError(t, "POST", "/tasks", req, 403, "")
 	orb.assertJSONError(t, "PUT", item, map[string]any{"title": "edit", "version": 0}, 403, "")
 	orb.assertJSONError(t, "PATCH", item+"/move", map[string]string{"status": "todo"}, 403, "")
-	orb.assertJSONError(t, "DELETE", item, nil, 403, "")
+	orb.assertJSONError(t, "DELETE", item+"?version=1", nil, 403, "")
 	runner.assertJSONError(t, "PUT", path, model.Project{Name: "rename"}, 403, "")
 	runner.assertJSONError(t, "DELETE", path, nil, 403, "")
 	runner.assertJSONError(t, "PUT", item, map[string]any{"project_id": other.ID, "version": 1}, 404, "")
@@ -1076,7 +1076,15 @@ func TestProjectAccessE2E(t *testing.T) {
 	runner.assertJSONError(t, "DELETE", keyPath, nil, 403, "")
 	grant(runner, "orb", "write", 204)
 	orb.doJSONRequest(t, "PUT", item, map[string]any{"title": "reviewed", "version": 1}, 200, nil)
-	orb.doJSONRequest(t, "DELETE", item, nil, 204, nil)
+	for _, query := range []string{"", "?version=0", "?version=bad"} {
+		runner.assertJSONError(t, "DELETE", item+query, nil, 400, "version required")
+	}
+	var stale struct{ Current model.Task }
+	runner.doJSONRequest(t, "DELETE", item+"?version=1", nil, 409, &stale)
+	if stale.Current.Version != 2 || stale.Current.Title != "reviewed" {
+		t.Fatal("stale delete did not return the orb's edit", stale)
+	}
+	orb.doJSONRequest(t, "DELETE", item+"?version=2", nil, 204, nil)
 	var events []model.TaskEvent
 	runner.doJSONRequest(t, "GET", item+"/history", nil, 200, &events)
 	if len(events) != 3 || events[0].ActorName != "runner" || events[1].ActorName != "orb" || events[2].Action != "deleted" {

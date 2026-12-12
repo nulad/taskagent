@@ -28,7 +28,6 @@ TaskAgent is early software. The current server and CLI are usable for local and
 Build and start the server with Docker Compose:
 
 ```bash
-make docker-build
 make compose-up
 ```
 
@@ -51,6 +50,7 @@ Log in and create your first task:
 
 ```bash
 taskagent login --server http://localhost:8080 --key <your-api-key>
+taskagent projects create --name default
 taskagent projects list --format human
 taskagent add --project default --title "Write README" --description "Draft public project docs"
 taskagent list --format human
@@ -95,6 +95,8 @@ make compose-logs
 make compose-down
 make compose-smoke
 ```
+
+`make compose-smoke` requires curl and jq. It builds a disposable Compose project with its own volume and loopback port, then removes it. To check an existing service, use `curl -fsS http://localhost:8080/health` instead.
 
 ## Configuration
 
@@ -149,10 +151,10 @@ taskagent show <task-id>
 taskagent update <task-id> --title "Updated title" --tags "docs,api" --expect-version 1
 taskagent move <task-id> todo --expect-version 2
 taskagent history <task-id>
-taskagent delete <task-id>
+taskagent delete <task-id> --expect-version 3
 ```
 
-`update`, `move`, `claim` and `transfer` require `--expect-version <n>` from `taskagent show`. If someone changed the task, review the new version before retrying. Older scripts that omit the version now fail.
+`update`, `move`, `delete`, `claim` and `transfer` require `--expect-version <n>` from `taskagent show`. If someone changed the task, review the new version before retrying. Older scripts that omit the version now fail. Use `update` with `--tags ""` or `--description ""` to clear that field. Omitted fields stay unchanged.
 
 Valid task statuses are:
 
@@ -257,7 +259,7 @@ Core endpoints:
 | `GET` | `/tasks/{id}` | Get a task |
 | `PUT` | `/tasks/{id}` | Update the fields sent; requires `version` |
 | `PATCH` | `/tasks/{id}/move` | Move a task to another status; requires `version` |
-| `DELETE` | `/tasks/{id}` | Delete a task |
+| `DELETE` | `/tasks/{id}?version={n}` | Delete at the version read. Missing or invalid versions return 400, stale versions return 409. |
 | `GET` | `/tasks/{id}/history` | List who changed the task, when, and what changed |
 | `POST` | `/tasks/{id}/claim` | Claim as the authenticated user; requires `version` |
 | `POST` | `/tasks/{id}/transfer` | Transfer a claim; requires `owner` and `version` |
@@ -344,9 +346,8 @@ The server opens a SQLite database, runs migrations, wires stores into services 
 The default deployment target is a single Docker container backed by SQLite.
 
 ```bash
-make docker-build
-make compose-up
 SEED_USER=admin LABEL=bootstrap make compose-run-seed
+make compose-up
 ```
 
 For production-style VPS deployments:

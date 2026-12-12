@@ -162,9 +162,51 @@ def test_task_move() -> None:
 
 
 def test_version_required() -> None:
-    for args in (["move", "abc", "todo"], ["update", "abc", "--title", "New"]):
+    for args in (
+        ["move", "abc", "todo"],
+        ["update", "abc", "--title", "New"],
+        ["delete", "abc"],
+    ):
         result = CliRunner().invoke(main, args)
         assert result.exit_code == 2 and "--expect-version" in result.output
+
+
+def test_task_clear_close_and_delete() -> None:
+    runner = CliRunner()
+    with (
+        patch("taskagent_cli.api.TaskAgentClient") as client,
+        patch("taskagent_cli.config.load_config") as load,
+    ):
+        load.return_value = Config(
+            server="http://localhost:8080",
+            api_key="test-key",
+            timeout=10,
+            home=Path.home(),
+        )
+        request = client.return_value.request
+        request.return_value = None
+        for field, value in (("tags", []), ("description", "")):
+            result = runner.invoke(
+                main, ["update", "abc", f"--{field}", "", "--expect-version", "4"]
+            )
+            assert result.exit_code == 0
+            request.assert_called_with(
+                "PUT", "/tasks/abc", json={"version": 4, field: value}
+            )
+        assert (
+            runner.invoke(
+                main, ["move", "abc", "closed", "--expect-version", "5"]
+            ).exit_code
+            == 0
+        )
+        request.assert_called_with(
+            "PATCH", "/tasks/abc/move", json={"version": 5, "status": "closed"}
+        )
+        assert runner.invoke(main, ["list", "--status", "closed"]).exit_code == 0
+        request.assert_called_with("GET", "/tasks", params={"status": "closed"})
+        result = runner.invoke(main, ["delete", "abc", "--expect-version", "6"])
+        assert result.exit_code == 0 and result.output == ""
+        request.assert_called_with("DELETE", "/tasks/abc", params={"version": 6})
 
 
 def test_task_move_invalid_status() -> None:

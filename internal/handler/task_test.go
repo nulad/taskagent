@@ -589,7 +589,7 @@ func TestTaskHandler(t *testing.T) {
 			name:   "delete task",
 			method: http.MethodDelete,
 			path: func(baseURL string, seed *taskHandlerSeed) string {
-				return baseURL + "/tasks/" + seed.taskID
+				return baseURL + "/tasks/" + seed.taskID + "?version=1"
 			},
 			setup: func(t *testing.T, s *store.Store, _ any) *taskHandlerSeed {
 				projectID := seedProject(t, s, "Proj")
@@ -613,7 +613,7 @@ func TestTaskHandler(t *testing.T) {
 			name:   "delete missing task",
 			method: http.MethodDelete,
 			path: func(baseURL string, _ *taskHandlerSeed) string {
-				return baseURL + "/tasks/missing-id"
+				return baseURL + "/tasks/missing-id?version=1"
 			},
 			wantStatus: http.StatusNotFound,
 			assert: func(t *testing.T, _ *store.Store, _ *taskHandlerSeed, status int, body []byte) {

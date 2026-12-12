@@ -8,7 +8,7 @@ from taskagent_cli.errors import ApiClientError
 if TYPE_CHECKING:
     from taskagent_cli.api import TaskAgentClient
 
-VALID_STATUSES = ("backlog", "todo", "in-progress", "review", "done")
+VALID_STATUSES = ("backlog", "todo", "in-progress", "review", "done", "closed")
 
 # UUID pattern (simplified)
 UUID_PATTERN = re.compile(

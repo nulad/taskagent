@@ -100,7 +100,7 @@ func TestSearchTriage(t *testing.T) {
 	check("revised saving", "", edit)
 	admin.doJSONRequest(t, "PUT", "/tasks/"+hidden, map[string]any{"project_id": pilot.ID, "version": 2}, 200, nil)
 	check("PAJ-276", "", edit)
-	admin.doJSONRequest(t, "DELETE", "/tasks/"+edit, nil, 204, nil)
+	admin.doJSONRequest(t, "DELETE", "/tasks/"+edit+"?version=5", nil, 204, nil)
 	check("PAJ-276", "")
 	check("saving", "")
 }

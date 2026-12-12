@@ -31,7 +31,7 @@ func TestHandoffDependencies(t *testing.T) {
 	link(a, c, 400)
 	link(a, hidden, 400)
 	link(a, a, 400)
-	h.doJSONRequest(t, "DELETE", "/tasks/"+a, nil, 409, nil)
+	h.doJSONRequest(t, "DELETE", "/tasks/"+a+"?version=1", nil, 409, nil)
 	h.doJSONRequest(t, "PUT", "/tasks/"+a, map[string]any{"project_id": other.ID, "version": 1}, 409, nil)
 	var first, middle model.Handoff
 	h.doJSONRequest(t, "GET", "/tasks/"+a+"/handoff", nil, 200, &first)
@@ -40,7 +40,7 @@ func TestHandoffDependencies(t *testing.T) {
 		t.Fatal(first, middle)
 	}
 	h.doJSONRequest(t, "PUT", "/tasks/"+b+"/handoff", model.HandoffChange{Version: 2, Plan: &model.Plan{}}, 200, nil)
-	h.doJSONRequest(t, "DELETE", "/tasks/"+a, nil, 204, nil)
+	h.doJSONRequest(t, "DELETE", "/tasks/"+a+"?version=1", nil, 204, nil)
 }
 
 // PPN-02: the successor starts with only a synthetic legacy number.
@@ -185,7 +185,7 @@ func TestFeedbackRetryAndClaimRecovery(t *testing.T) {
 	if split.ID == results[0].ID {
 		t.Fatal("split reused original task")
 	}
-	orb.doJSONRequest(t, "DELETE", "/tasks/"+split.ID, nil, 204, nil)
+	orb.doJSONRequest(t, "DELETE", "/tasks/"+split.ID+"?version=1", nil, 204, nil)
 	orb.doJSONRequest(t, "POST", "/tasks", input, 409, nil)
 	runner.doJSONRequest(t, "POST", path+"/claim", map[string]int{"version": 1}, 200, nil)
 	grant("runner", "none")

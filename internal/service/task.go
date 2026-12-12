@@ -245,11 +245,11 @@ func (s *TaskService) ListTaskEvents(ctx context.Context, id string) ([]model.Ta
 	return events, nil
 }
 
-func (s *TaskService) DeleteTask(ctx context.Context, id string) error {
+func (s *TaskService) DeleteTask(ctx context.Context, id string, version int64) error {
 	if _, err := s.taskFor(ctx, id, store.Write); err != nil {
 		return err
 	}
-	err := s.store.DeleteTask(ctx, id)
+	err := s.store.DeleteTask(ctx, id, version)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to delete task", err, slog.String("task_id", id))
 		return err

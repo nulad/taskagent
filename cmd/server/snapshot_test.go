@@ -65,7 +65,7 @@ func TestBackupRestore(t *testing.T) {
 	if err := run([]string{"backup", backup}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteTask(ctx, task.ID); err != nil {
+	if err := s.DeleteTask(ctx, task.ID, task.Version); err != nil {
 		t.Fatal(err)
 	}
 	if err := run([]string{"backup", backup}); !errors.Is(err, os.ErrExist) {

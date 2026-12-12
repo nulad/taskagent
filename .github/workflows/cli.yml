@@ -11,6 +11,10 @@ on:
       - "go.mod"
       - "go.sum"
       - "Makefile"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "scripts/compose.smoke.yml"
+      - "scripts/container-smoke.sh"
       - ".github/workflows/cli.yml"
   pull_request:
     branches: [main]
@@ -22,6 +26,10 @@ on:
       - "go.mod"
       - "go.sum"
       - "Makefile"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "scripts/compose.smoke.yml"
+      - "scripts/container-smoke.sh"
       - ".github/workflows/cli.yml"
 
 jobs:
@@ -33,6 +41,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
+      - name: Verify fresh bootstrap and smoke isolation
+        run: |
+          SEED_USER=admin LABEL=bootstrap make compose-run-seed >/dev/null
+          test -s data/taskagent.db
+          sudo sha256sum data/taskagent.db > "$RUNNER_TEMP/before.sha256"
+          make compose-smoke
+          sudo sha256sum -c "$RUNNER_TEMP/before.sha256"
 
   test:
     runs-on: ubuntu-24.04

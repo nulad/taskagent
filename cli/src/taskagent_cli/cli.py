@@ -340,9 +340,10 @@ def update(
     from taskagent_cli.api import TaskAgentClient
     from taskagent_cli.config import load_config, require_auth_config
     from taskagent_cli.format import print_json
-    from taskagent_cli.models import parse_tags
+    from taskagent_cli.models import build_partial_update_payload
 
-    if not title and not description and not tags:
+    payload = build_partial_update_payload(title, description, tags)
+    if not payload:
         raise click.UsageError(
             "At least one of --title, --description, or --tags is required"
         )
@@ -350,13 +351,7 @@ def update(
     config = load_config()
     require_auth_config(config)
 
-    payload: dict[str, str | int | list[str]] = {"version": expect_version}
-    if title is not None:
-        payload["title"] = title
-    if description is not None:
-        payload["description"] = description
-    if tags is not None:
-        payload["tags"] = parse_tags(tags)
+    payload["version"] = expect_version
 
     client = TaskAgentClient(config.server, config.api_key, config.timeout)
     result = client.request("PUT", f"/tasks/{task_id}", json=payload)
@@ -365,7 +360,8 @@ def update(
 
 @main.command()
 @click.argument("task_id")
-def delete(task_id: str) -> None:
+@click.option("--expect-version", required=True, type=click.IntRange(min=1))
+def delete(task_id: str, expect_version: int) -> None:
     """Delete a task."""
     from taskagent_cli.api import TaskAgentClient
     from taskagent_cli.config import load_config, require_auth_config
@@ -375,7 +371,9 @@ def delete(task_id: str) -> None:
     require_auth_config(config)
 
     client = TaskAgentClient(config.server, config.api_key, config.timeout)
-    result = client.request("DELETE", f"/tasks/{task_id}")
+    result = client.request(
+        "DELETE", f"/tasks/{task_id}", params={"version": expect_version}
+    )
     if result is not None:
         print_json(result)
 

@@ -67,7 +67,7 @@ func TestTaskStore_FullCRUDCycle(t *testing.T) {
 		t.Fatalf("unexpected tags after update: %+v", updated.Tags)
 	}
 
-	if err := s.DeleteTask(ctx, task.ID); err != nil {
+	if err := s.DeleteTask(ctx, task.ID, updated.Version); err != nil {
 		t.Fatalf("DeleteTask() error = %v", err)
 	}
 
@@ -205,7 +205,10 @@ func TestTaskStore_UpdateTask_RejectsStaleVersion(t *testing.T) {
 		t.Fatalf("task = %q v%d, want %q v2", got.Title, got.Version, "First writer")
 	}
 
-	if err := s.DeleteTask(ctx, task.ID); err != nil {
+	if err := s.DeleteTask(ctx, task.ID, 1); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale delete = %v, want conflict", err)
+	}
+	if err := s.DeleteTask(ctx, task.ID, got.Version); err != nil {
 		t.Fatalf("DeleteTask() error = %v", err)
 	}
 	events, err := s.ListTaskEvents(ctx, task.ID)

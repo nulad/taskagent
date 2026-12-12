@@ -134,7 +134,7 @@ func TestLinearRehearsal(t *testing.T) {
 	if err != nil || !slices.Equal(reverse.Blocks, []string{id}) {
 		t.Fatal(reverse, err)
 	}
-	if err := tasks.DeleteTask(ctx, id); !errors.Is(err, store.ErrImportProtected) {
+	if err := tasks.DeleteTask(ctx, id, handoff.Task.Version); !errors.Is(err, store.ErrImportProtected) {
 		t.Fatal(err)
 	}
 	target, err := s.CreateProject(ctx, &model.Project{Name: "another"})
@@ -255,7 +255,7 @@ func TestLinearRehearsal(t *testing.T) {
 	if len(report.Restricted) != 1 || !reflect.DeepEqual(report.Restricted[0].Task, fallback) || len(report.Restricted[0].History) != 2 || report.Restricted[0].History[1].Changes["source"].To != "thread:demo#1" {
 		t.Fatal("incomplete restricted archive", report.Restricted)
 	}
-	if err := tasks.DeleteTask(ctx, fallback.ID); !errors.Is(err, store.ErrImportProtected) {
+	if err := tasks.DeleteTask(ctx, fallback.ID, fallback.Version); !errors.Is(err, store.ErrImportProtected) {
 		t.Fatal("deleted frozen fallback", err)
 	}
 	if _, err := tasks.MoveTask(ctx, fallback.ID, model.StatusTodo, fallback.Version); !errors.Is(err, store.ErrImportProtected) {

@@ -383,17 +383,7 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 		return err
 	}
 	if rowsAffected == 0 {
-		if err := checkImport(ctx, tx, task.ID, task.ProjectID); err != nil {
-			return err
-		}
-		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM tasks WHERE uuid = ?)", task.ID).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return ErrNotFound
-		}
-		return ErrConflict
+		return taskWriteMiss(ctx, tx, task.ID, task.ProjectID)
 	}
 
 	// Check the recipient while holding the write lock so revocation cannot
@@ -449,8 +439,22 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 	return tx.Commit()
 }
 
-func (s *Store) DeleteTask(ctx context.Context, id string) error {
-	if id == "" {
+func taskWriteMiss(ctx context.Context, tx *sql.Tx, id, project string) error {
+	if err := checkImport(ctx, tx, id, project); err != nil {
+		return err
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM tasks WHERE uuid = ?)", id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	return ErrConflict
+}
+
+func (s *Store) DeleteTask(ctx context.Context, id string, expectedVersion int64) error {
+	if id == "" || expectedVersion < 1 {
 		return ErrInvalidInput
 	}
 
@@ -462,8 +466,8 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 
 	var version int64
 	var project string
-	query := "DELETE FROM tasks WHERE uuid = ?"
-	args := []any{id}
+	query := "DELETE FROM tasks WHERE uuid = ? AND version = ?"
+	args := []any{id, expectedVersion}
 	if actor, _ := model.ActorFrom(ctx); !actor.IsAdmin {
 		query += ` AND project_uuid IN (SELECT project_uuid FROM user_project_permissions WHERE user_id = ? AND can_read AND can_write)`
 		args = append(args, actor.ID)
@@ -471,10 +475,7 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 	err = tx.QueryRowContext(ctx, query+" RETURNING version, project_uuid", args...).Scan(&version, &project)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			if err := checkImport(ctx, tx, id, ""); err != nil {
-				return err
-			}
-			return ErrNotFound
+			return taskWriteMiss(ctx, tx, id, "")
 		}
 		logging.LogWithError(ctx, s.logger, "failed to delete task", err, slog.String("task_id", id))
 		return err
