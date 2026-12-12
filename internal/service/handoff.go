@@ -80,6 +80,9 @@ func validRecord(r model.Record) bool {
 		return false
 	}
 	switch r.Kind {
+	case "linear":
+		workspace, number := store.LinearReference(r.Source)
+		return workspace != "" && number == r.Key && r.Stage == "" && r.Result == ""
 	case "source":
 		return r.Date != "" && strings.TrimSpace(r.Locator) != "" && r.Format != "" && r.Stage == "" && r.Result == ""
 	case "decision":

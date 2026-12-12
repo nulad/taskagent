@@ -241,12 +241,17 @@ def add(title: str, project: str, description: str | None, tags: str | None) -> 
 
 
 @main.command(name="list")
+@click.option(
+    "--query",
+    help="Linked PAJ number, Linear issue URL or text across tasks and sources",
+)
 @click.option("--project", help="Filter by project ID or name")
 @click.option("--status", help="Filter by task status")
 @click.option("--limit", type=int, help="Limit number of results")
 @click.option("--offset", type=int, help="Offset for pagination")
 @format_option()
 def task_list(
+    query: str | None,
     project: str | None,
     status: str | None,
     limit: int | None,
@@ -269,6 +274,8 @@ def task_list(
     client = TaskAgentClient(config.server, config.api_key, config.timeout)
 
     params: dict[str, str | int] = {}
+    if query is not None:
+        params["query"] = query
     if project is not None:
         project_id = resolve_project_id(client, project)
         params["project_id"] = project_id

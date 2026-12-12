@@ -67,7 +67,7 @@ func NewMCPHandler(projects *service.ProjectService, tasks *service.TaskService)
 		}
 		return projectList{rows}, err
 	})
-	addTool(server, "search_tasks", "Find tasks by literal title or description substring, newest first. Omit query to list tasks. Includes closed tasks unless filtered by status.", func(ctx context.Context, in searchInput) (taskList, error) {
+	addTool(server, "search_tasks", "Look up a linked PAJ number or Linear issue URL, or find all query terms across title, description, notes and handoff records. Exact references exclude mentions. Includes closed tasks unless filtered by status. Omit query to list newest first.", func(ctx context.Context, in searchInput) (taskList, error) {
 		if in.Limit == 0 {
 			in.Limit = 50
 		}
@@ -101,7 +101,7 @@ func NewMCPHandler(projects *service.ProjectService, tasks *service.TaskService)
 		return tasks.UpdateTask(ctx, in.ID, patch)
 	})
 	addTool(server, "get_handoff", "Read the task, current plan, tasks it blocks and chronological records. Check approval target and proof candidate, stage and scenario separately. Missing proof is unknown, even on a done task.", func(ctx context.Context, in taskRef) (model.Handoff, error) { return tasks.GetHandoff(ctx, in.ID) })
-	addTool(server, "update_handoff", "Use task.version from get_handoff. Supply either the full replacement plan (pair blocker with follow_up_by) or one record. Sources need date, locator and format. Decisions need by. Approvals need by, stage, target, result and a candidate for release. Proof needs stage, candidate, scenario and result. Exact record retries are safe. Returns the task.", func(ctx context.Context, in handoffInput) (model.Task, error) {
+	addTool(server, "update_handoff", "Use task.version from get_handoff. Supply either the full replacement plan (pair blocker with follow_up_by) or one record. Sources need date, locator and format. Decisions need by. Approvals need by, stage, target, result and a candidate for release. Proof needs stage, candidate, scenario and result. Use linear only for the task's own issue: uppercase PAJ number as key and matching Linear URL as source. Exact record retries are safe. Returns the task.", func(ctx context.Context, in handoffInput) (model.Task, error) {
 		return tasks.UpdateHandoff(ctx, in.ID, in.HandoffChange)
 	})
 	addTool(server, "record_note", "Append a free-form note to task_history only. Use update_handoff for deduplicated sources, decisions, approvals and proof. Each successful note adds a new entry.", func(ctx context.Context, in noteInput) (model.Task, error) {
@@ -129,6 +129,8 @@ func addTool[In, Out any](server *mcp.Server, name, description string, call fun
 			err = service.ErrClaimed
 		case errors.Is(err, service.ErrRecordKey):
 			err = service.ErrRecordKey
+		case errors.Is(err, store.ErrLinearIdentity):
+			err = store.ErrLinearIdentity
 		default:
 			err = errors.New("taskagent request failed")
 		}

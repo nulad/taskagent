@@ -91,6 +91,9 @@ func (s *TaskService) taskFor(ctx context.Context, id string, role store.Role) (
 }
 
 func (s *TaskService) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model.Task, error) {
+	if len(filter.Query) > 2048 || strings.ContainsRune(filter.Query, 0) || len(strings.Fields(filter.Query)) > 64 {
+		return nil, store.ErrInvalidInput
+	}
 	tasks, err := s.store.ListTasks(ctx, filter)
 	if err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to list tasks", err)

@@ -248,8 +248,22 @@ def test_task_list_human_format() -> None:
             )
             mock_load.return_value = mock_config
 
-            result = runner.invoke(main, ["list", "--format", "human"])
+            result = runner.invoke(
+                main,
+                [
+                    "list",
+                    "--query",
+                    "PDF edit",
+                    "--status",
+                    "todo",
+                    "--format",
+                    "human",
+                ],
+            )
             assert result.exit_code == 0
+            mock_client.request.assert_called_once_with(
+                "GET", "/tasks", params={"query": "PDF edit", "status": "todo"}
+            )
             assert "Task 1" in result.output
             assert "todo" in result.output
 

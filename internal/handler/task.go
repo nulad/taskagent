@@ -210,7 +210,7 @@ func (h *TaskHandler) writeTaskWriteError(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "task not found")
 	case errors.Is(err, store.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid task data")
-	case errors.Is(err, service.ErrRecordKey), errors.Is(err, service.ErrClaimed), errors.Is(err, store.ErrLinked):
+	case errors.Is(err, service.ErrRecordKey), errors.Is(err, service.ErrClaimed), errors.Is(err, store.ErrLinked), errors.Is(err, store.ErrLinearIdentity):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrConflict):
 		current, getErr := h.service.GetTask(r.Context(), taskID)
@@ -332,7 +332,7 @@ func (h *TaskHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	var limit = r.URL.Query().Get("limit")
 	var offset = r.URL.Query().Get("offset")
 
-	var filter = model.TaskFilter{}
+	filter := model.TaskFilter{Query: r.URL.Query().Get("query")}
 
 	if projectID != "" {
 		filter.ProjectID = &projectID
@@ -368,6 +368,10 @@ func (h *TaskHandler) handleList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tasks, err := h.service.ListTasks(r.Context(), filter)
+	if errors.Is(err, store.ErrInvalidInput) {
+		writeError(w, http.StatusBadRequest, "invalid search query")
+		return
+	}
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "failed to list tasks",
 			"error", err,

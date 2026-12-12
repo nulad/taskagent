@@ -103,12 +103,24 @@ func insertTaskEvent(ctx context.Context, tx *sql.Tx, taskID, projectID string, 
 		}
 		changesJSON = sql.NullString{String: string(b), Valid: true}
 	}
-	_, err := tx.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO task_events (task_uuid, project_uuid, version, action, actor_user_id, actor_name, changes, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(project_uuid, json_extract(changes, '$.record.to.key'))
+		WHERE action='record' AND json_extract(changes, '$.record.to.kind')='linear' DO NOTHING`,
 		taskID, projectID, version, action, actorID, actorName, changesJSON, at,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrLinearIdentity
+	}
+	return nil
 }
 
 func (s *Store) GetTask(ctx context.Context, id string) (model.Task, error) {
@@ -194,9 +206,10 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 		conditions = append(conditions, "t.project_uuid = ?")
 		args = append(args, *filter.ProjectID)
 	}
-	if filter.Query != "" {
-		conditions = append(conditions, `(instr(lower(t.name), lower(?)) > 0 OR instr(lower(t.description), lower(?)) > 0)`)
-		args = append(args, filter.Query, filter.Query)
+	if text := strings.TrimSpace(filter.Query); text != "" {
+		condition, values := searchCondition(text)
+		conditions = append(conditions, condition)
+		args = append(args, values...)
 	}
 
 	if filter.Status != nil {

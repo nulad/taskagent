@@ -122,7 +122,20 @@ func TestMCPHandoff(t *testing.T) {
 	if handoff.Task.Version != 7 || len(handoff.Records) != 1 || handoff.Records[0].Text != "Check output" {
 		t.Fatal(handoff)
 	}
+	call(a, "update_handoff", args{"id": task.ID, "version": 7, "record": args{"key": "PAJ-99", "kind": "linear", "source": "https://linear.app/demo/issue/PAJ-99", "text": "Original issue"}}, "", nil)
+	for _, query := range []string{"PAJ-99", "edited output", "message:123", "run:45"} {
+		var found taskList
+		call(b, "search_tasks", args{"query": query}, "", &found)
+		if len(found.Tasks) != 1 || found.Tasks[0].ID != task.ID {
+			t.Fatal(query, found)
+		}
+	}
 	admin.doJSONRequest(t, "PUT", "/tasks/"+task.ID, args{"project_id": hidden.ID}, 200, nil)
+	var found []model.Task
+	admin.doJSONRequest(t, "GET", "/tasks?query=output", nil, 200, &found)
+	if len(found) != 0 {
+		t.Fatal("previous project source still searchable")
+	}
 	call(b, "get_handoff", args{"id": task.ID}, "not found", nil)
 	var transferred model.Handoff
 	admin.doJSONRequest(t, "GET", "/tasks/"+task.ID+"/handoff", nil, 200, &transferred)

@@ -10,7 +10,7 @@ type Plan struct {
 
 type Record struct {
 	Key       string `json:"key" jsonschema:"Stable identifier for this item within the task. Reuse on retry."`
-	Kind      string `json:"kind" jsonschema:"source, decision, approval or proof"`
+	Kind      string `json:"kind" jsonschema:"source, decision, approval, proof or linear"`
 	Source    string `json:"source" jsonschema:"Durable reference to the source or human message"`
 	Text      string `json:"text"`
 	Date      string `json:"date,omitempty" jsonschema:"YYYY-MM-DD"`

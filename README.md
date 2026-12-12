@@ -166,7 +166,7 @@ See [cli/README.md](cli/README.md) for CLI packaging, development installation, 
 
 The same server accepts stateless Streamable HTTP at `/mcp`. Point each client at the same HTTPS endpoint and send its own `X-API-Key` header on every request. Use separate non-admin accounts for the runner, orb and coordinator so history identifies each writer. Store keys in the client's secret settings. No separate MCP database or background process is needed.
 
-Readers can use `list_projects`, `search_tasks`, `get_task` and `task_history`. Search matches literal text in titles and descriptions, including closed tasks. Filter by `project_id` or `status` and page with `limit` (default 50, maximum 100) and `offset`.
+Readers can use `list_projects`, `search_tasks`, `get_task` and `task_history`. Filter by `project_id` or `status` and page with `limit` (default 50, maximum 100) and `offset`.
 
 Writers can use `create_task` to add a backlog task. For `claim_task`, `update_task` and `record_note`, send the `id` and `version` from `get_task`. After a conflict, review the latest task and history before retrying.
 
@@ -175,6 +175,29 @@ Writers can use `create_task` to add a backlog task. For `claim_task`, `update_t
 - Notes append `kind` (`decision` or `evidence`), `text` (up to 5,000 bytes) and `source` (up to 2,048 bytes) to history. Sources are references, not copied files. Repeating a note with a new version adds another entry.
 
 Run `go test ./internal/handler -run TestMCPHandoff -count=1` to exercise the tools against a temporary server and synthetic projects without registering a remote connection.
+
+## Finding existing work
+
+`taskagent list --query`, `GET /tasks?query=…` and MCP `search_tasks` use the same search. Results include closed tasks by default and only projects the caller can read.
+
+```bash
+taskagent list --query 'PDF edit'
+taskagent list --query 'preview' --status closed
+taskagent list --query PAJ-276
+taskagent list --query 'https://linear.app/demo/issue/PAJ-276/old-title'
+```
+
+Text search requires every whitespace-separated term, in any order. Each can match a substring of the title, description, note or handoff record (text, source, key, date or locator). Quotes and operators are literal. Queries accept up to 64 terms and 2,048 bytes. SQLite indexes existing tasks on upgrade and refreshes the index with each relevant write.
+
+A PAJ number or Linear issue URL alone looks up an **explicit link**. A mention in another task does not count. URLs match by workspace and issue number even after a title change. Link an existing task with `update_handoff` or the CLI using its current version, for example:
+
+```bash
+taskagent handoff "$id" --file - <<'JSON'
+{"version":1,"record":{"kind":"linear","key":"PAJ-276","source":"https://linear.app/demo/issue/PAJ-276","text":"Original issue"}}
+JSON
+```
+
+Each number is reserved once per project, including after deletion or transfer. Links stay with the original project's history. These commands do not contact Linear or import tickets.
 
 ## Handing off a task
 
@@ -201,6 +224,7 @@ taskagent handoff "$id"
 
 | Kind | Additional fields |
 | --- | --- |
+| `linear` | Uppercase PAJ number as `key` and matching Linear issue URL as `source` |
 | `source` | `date` (YYYY-MM-DD), `locator` (timestamp, message ID or page), `format` (`original` or `transcript`) |
 | `decision` | `by` names the human who decided. Use the human message as `source`. |
 | `approval` | `by`, `target`, `stage` (`implementation` or `release`), `result` (`granted` or `revoked`). Release also requires a specific `candidate`. |
@@ -226,7 +250,7 @@ Core endpoints:
 | `GET` | `/projects/{id}` | Get a project |
 | `PUT` | `/projects/{id}` | Update a project |
 | `DELETE` | `/projects/{id}` | Delete a project |
-| `GET` | `/tasks` | List tasks; supports `project_id`, `status`, `limit`, and `offset` |
+| `GET` | `/tasks` | List tasks; supports `query`, `project_id`, `status`, `limit`, and `offset` |
 | `POST` | `/tasks` | Create a task |
 | `GET` | `/tasks/{id}` | Get a task |
 | `PUT` | `/tasks/{id}` | Update the fields sent; optional `version` |

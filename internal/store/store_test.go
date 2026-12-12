@@ -1,10 +1,58 @@
 package store
 
 import (
+	"database/sql"
 	"io"
+	"io/fs"
 	"log/slog"
+	"path/filepath"
 	"testing"
+
+	"github.com/nulad/taskagent/internal/model"
+	"github.com/nulad/taskagent/migrations"
 )
+
+func TestSearchBackfillsExistingTasks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	previous, err := fs.Glob(migrations.FS, "00[1-5]_*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range previous {
+		migration, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(migration)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO _migrations(name,applied_at) VALUES (?,CURRENT_TIMESTAMP)`, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = db.Exec(`INSERT INTO projects(uuid,name,created_at) VALUES ('p','pilot',CURRENT_TIMESTAMP);
+	 INSERT INTO tasks(uuid,project_uuid,name,status_id,version,created_at) VALUES ('t','p','Preview',6,2,CURRENT_TIMESTAMP);
+	 INSERT INTO task_events(task_uuid,project_uuid,version,action,changes,created_at)
+	 VALUES ('t','p',2,'evidence','{"text":{"to":"Fixture"}}',CURRENT_TIMESTAMP)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewStore(path, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := model.WithActor(t.Context(), model.Actor{IsAdmin: true})
+	got, err := s.ListTasks(ctx, model.TaskFilter{Query: "fixture preview"})
+	if err != nil || len(got) != 1 || got[0].ID != "t" || got[0].Version != 2 {
+		t.Fatalf("backfill: %v, %v", got, err)
+	}
+}
 
 func TestNewStore_AppliesMigrations(t *testing.T) {
 	s, err := NewStore(":memory:", slog.New(slog.NewTextHandler(io.Discard, nil)))
