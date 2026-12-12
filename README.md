@@ -361,6 +361,8 @@ For production-style VPS deployments:
 
 See [docs/0.1.0/deployment.md](docs/0.1.0/deployment.md) for the longer VPS deployment guide.
 
+For a synthetic Amp Box pilot, use the [Box authentication and recovery runbook](docs/box-pilot.md). The operator scripts run outside the deployment. They do not deploy, schedule jobs or import issues.
+
 ## Backup and recovery
 
 Run these commands with the **Go server binary**, not the Python CLI. `backup` takes a consistent snapshot while the API is running. `restore` requires a new database path. Neither operation overwrites an existing file.
