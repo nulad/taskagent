@@ -1,0 +1,6 @@
+build: CGO_ENABLED=0 go build -o taskagent ./cmd/server
+source: false
+artifacts: [taskagent]
+services:
+  api:
+    command: 'TASKAGENT_LISTEN_ADDR=":$PORT" TASKAGENT_DB_PATH="$AMP_DEPLOYMENT_DATA_DIRECTORY/taskagent.db" exec ./taskagent'

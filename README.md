@@ -284,6 +284,18 @@ For production-style VPS deployments:
 
 See [docs/0.1.0/deployment.md](docs/0.1.0/deployment.md) for the longer VPS deployment guide.
 
+## Backup and recovery
+
+Run these commands with the **Go server binary**, not the Python CLI. `backup` takes a consistent snapshot while the API is running. `restore` requires a new database path. Neither operation overwrites an existing file.
+
+```bash
+go build -o ./taskagent-server ./cmd/server
+TASKAGENT_DB_PATH=/data/taskagent.db ./taskagent-server backup /backups/pilot.db
+TASKAGENT_DB_PATH=/recovery/taskagent.db ./taskagent-server restore /backups/pilot.db
+```
+
+Use private directories outside the checkout. The [recovery guide](docs/0.1.0/deployment.md#10-backup-and-recovery) covers scheduling, off-host storage and checking access before reopening a restored server. Run `go test -count=1 -v ./cmd/server -run TestBackupRestore` for an isolated synthetic drill.
+
 ## Contributing
 
 Clone the repository and run the test suite before opening a pull request:

@@ -31,11 +31,23 @@ func main() {
 func run(args []string) error {
 	cfg := config.Load()
 
-	if len(args) > 0 && args[0] == "seed" {
-		return runSeed(cfg, args[1:])
+	if len(args) == 0 {
+		return runServer(cfg)
 	}
-
-	return runServer(cfg)
+	switch args[0] {
+	case "seed":
+		return runSeed(cfg, args[1:])
+	case "backup", "restore":
+		if len(args) != 2 || args[1] == "" {
+			return fmt.Errorf("usage: taskagent %s <snapshot.db>", args[0])
+		}
+		if args[0] == "backup" {
+			return store.Backup(cfg.DatabasePath, args[1])
+		}
+		return store.Restore(args[1], cfg.DatabasePath)
+	default:
+		return fmt.Errorf("expected seed, backup, restore or no command to start the server")
+	}
 }
 
 func runServer(cfg config.Config) error {

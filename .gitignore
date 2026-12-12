@@ -33,6 +33,10 @@ go.work.sum
 
 # Database files
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
+/data/
 
 *.pyc
 

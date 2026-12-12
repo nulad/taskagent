@@ -262,43 +262,35 @@ docker compose down
 
 ---
 
-## 10. Backup Considerations
+## 10. Backup and recovery
 
-The SQLite database file lives at `./data/taskagent.db` on the host. Back this up
-regularly:
+Never copy the live `.db` alone. SQLite may still hold committed changes in the write-ahead log. The server's `backup` command uses `VACUUM INTO` to capture a single consistent file. It checks SQLite integrity, foreign keys, tables and migration versions before publishing the file with owner-only permissions. Snapshots are **not encrypted**. Use an encrypted, access-controlled backup location separate from test data and from the server.
 
-### Simple file-level backup
+### Take an online snapshot
 
-```bash
-make compose-down
-cp ./data/taskagent.db ./data/taskagent.db.backup.$(date +%Y%m%d%H%M%S)
-make compose-up
-```
-
-### Online backup (no downtime)
-
-Use SQLite's online backup API or the `sqlite3` `.backup` command on the host
-while the container runs. Docker's volume mount ensures the file is accessible:
+With Compose, run from the directory containing `docker-compose.yml`:
 
 ```bash
-# Copy while running (may capture an inconsistent state for very large DBs)
-cp ./data/taskagent.db ./data/taskagent.db.backup.$(date +%Y%m%d%H%M%S)
+snapshot="taskagent-$(date -u +%Y%m%dT%H%M%SZ).db"
+docker compose exec -T taskagent taskagent backup "/data/$snapshot"
 ```
 
-For zero-downtime online backups, consider:
+The snapshot is now in the host's `./data` directory. Copy only that snapshot to protected off-host storage. Verify the remote copy against a trusted checksum before removing the staged file. Keep the matching server release, capture time and inventory with the backup. Never commit snapshots, include them in images or send them to a thread.
 
-- Setting up a WAL (Write-Ahead Logging) mode in SQLite
-- Using a replication strategy if the database grows beyond single-host limits
+For a standalone Linux server, this example crontab runs as the database owner at 02:00 host time. It requires a separately provisioned encrypted remote mount with hard-link and directory sync support. `mountpoint` prevents a missing mount from silently writing to the server disk. Choose frequency and retention with the operator, monitor failures and alert on stale snapshots. No schedule is installed automatically.
 
-### Disaster recovery
-
-Restore from backup:
-
-```bash
-make compose-down
-cp ./data/taskagent.db.backup.20260101120000 ./data/taskagent.db
-make compose-up
+```cron
+0 2 * * * /usr/bin/mountpoint -q /mnt/private-backups && TASKAGENT_DB_PATH=/data/taskagent.db /usr/local/bin/taskagent backup /mnt/private-backups/taskagent-$(date -u +\%Y\%m\%dT\%H\%M\%SZ).db
 ```
+
+For an Amp Box, `.amp/box.yaml` builds only the server binary and points the service at `$AMP_DEPLOYMENT_DATA_DIRECTORY/taskagent.db`. One-off commands must set `TASKAGENT_DB_PATH` explicitly to that same path. The deployment directory survives releases but not Box deletion. A snapshot there is only a staging copy.
+
+### Restore into an isolated environment
+
+1. Keep the old database intact. Stop writes before switching servers. Retrieve a trusted standalone snapshot, verify its checksum, and use the matching server release. Create a new private directory owned by the service account. Never restore over a running database or reuse old SQLite sidecars.
+2. On the recovery host run `TASKAGENT_DB_PATH=/recovery/taskagent.db /usr/local/bin/taskagent restore /backups/pilot.db`. Use ordinary filesystem paths. The command rejects existing targets, leftover SQLite sidecars, corrupt files and incompatible migration sets.
+3. Start the recovered server on an isolated interface with the same recovery path. Do not seed it. Check `/health`, compare project and task IDs, versions, tags, evidence links and history with the inventory, and verify reader and writer privileges. Confirm linked evidence separately with authorized and unauthorized accounts. The snapshot stores references, not external attachments.
+4. **Reconcile keys and permissions before allowing traffic.** Restoring an old snapshot can reactivate a key or grant revoked since capture. Reapply revocations, reconcile any later task changes and record snapshot age and elapsed recovery time. Allow writes on only one server.
 
 ---
 

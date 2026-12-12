@@ -4,6 +4,10 @@
 
 # Local database files
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
+.amp/
 taskagent.db
 
 # Data directory (mounted at runtime)
