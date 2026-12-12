@@ -27,10 +27,11 @@ type e2eHarness struct {
 
 func newE2EServer(t *testing.T) *e2eHarness {
 	t.Helper()
+	return openE2EServer(t, filepath.Join(t.TempDir(), "test.db"), "")
+}
 
-	tmpDir := t.TempDir()
-	dbPath := filepath.Join(tmpDir, "test.db")
-
+func openE2EServer(t *testing.T, dbPath, apiKey string) *e2eHarness {
+	t.Helper()
 	// Quiet test logger
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 
@@ -42,16 +43,17 @@ func newE2EServer(t *testing.T) *e2eHarness {
 		_ = appStore.Close()
 	})
 
-	// Seed an admin user and raw API key
-	ctx := context.Background()
-	adminUser, err := appStore.CreateUser(ctx, "admin", true)
-	if err != nil {
-		t.Fatalf("failed to seed admin user: %v", err)
-	}
-
-	_, apiKey, err := appStore.CreateApiKey(ctx, "bootstrap", adminUser.ID)
-	if err != nil {
-		t.Fatalf("failed to seed api key: %v", err)
+	// A restored database must authenticate existing keys without reseeding.
+	if apiKey == "" {
+		ctx := context.Background()
+		adminUser, err := appStore.CreateUser(ctx, "admin", true)
+		if err != nil {
+			t.Fatalf("failed to seed admin user: %v", err)
+		}
+		_, apiKey, err = appStore.CreateApiKey(ctx, "bootstrap", adminUser.ID)
+		if err != nil {
+			t.Fatalf("failed to seed api key: %v", err)
+		}
 	}
 
 	// Build services
