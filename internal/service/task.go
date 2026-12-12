@@ -51,9 +51,7 @@ func isValidStatusTransition(current, nextStatus model.TaskStatus) bool {
 	return false
 }
 
-// MoveTask changes a task's status along the allowed workflow. When version is
-// set, the move applies only if the task is still at that version.
-func (s *TaskService) MoveTask(ctx context.Context, id string, newStatus model.TaskStatus, version *int64) (model.Task, error) {
+func (s *TaskService) MoveTask(ctx context.Context, id string, newStatus model.TaskStatus, version int64) (model.Task, error) {
 	return s.UpdateTask(ctx, id, model.TaskPatch{Status: &newStatus, Version: version})
 }
 
@@ -102,21 +100,19 @@ func (s *TaskService) ListTasks(ctx context.Context, filter model.TaskFilter) ([
 	return tasks, nil
 }
 
-// UpdateTask applies the non-nil fields of patch to the task. Status changes
-// follow the same workflow as MoveTask. The write fails with store.ErrConflict
-// if the task changed since patch.Version, or, when patch.Version is nil,
-// since this call read it.
+var ErrVersionRequired = errors.New("positive version required")
+
+// UpdateTask applies the supplied fields only at the revision the caller read.
 func (s *TaskService) UpdateTask(ctx context.Context, id string, patch model.TaskPatch) (model.Task, error) {
 	current, err := s.taskFor(ctx, id, store.Write)
 	if err != nil {
 		return model.Task{}, err
 	}
-	expected := current.Version
-	if patch.Version != nil {
-		expected = *patch.Version
-		if expected != current.Version {
-			return model.Task{}, store.ErrConflict
-		}
+	if patch.Version < 1 {
+		return model.Task{}, ErrVersionRequired
+	}
+	if patch.Version != current.Version {
+		return model.Task{}, store.ErrConflict
 	}
 
 	next := current
@@ -165,7 +161,7 @@ func (s *TaskService) UpdateTask(ctx context.Context, id string, patch model.Tas
 	if len(changes) == 0 {
 		return current, nil
 	}
-	if err := s.store.UpdateTask(ctx, &next, expected, action, changes); err != nil {
+	if err := s.store.UpdateTask(ctx, &next, patch.Version, action, changes); err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to update task", err, slog.String("task_id", id))
 		return model.Task{}, err
 	}
@@ -189,6 +185,37 @@ func (s *TaskService) ClaimTask(ctx context.Context, id string, version int64) (
 	task.Owner = actor.Name
 	changes := map[string]model.FieldChange{"owner": {To: actor.Name}}
 	err = s.store.UpdateTask(ctx, &task, version, model.EventClaimed, changes)
+	return task, err
+}
+
+var ErrOwnerRequired = errors.New("only the current owner or a project admin can transfer a claim")
+
+func (s *TaskService) TransferTask(ctx context.Context, id string, version int64, owner string) (model.Task, error) {
+	task, err := s.taskFor(ctx, id, store.Write)
+	if err != nil {
+		return model.Task{}, err
+	}
+	if version < 1 || strings.TrimSpace(owner) == "" {
+		return model.Task{}, store.ErrInvalidInput
+	}
+	if version != task.Version {
+		return model.Task{}, store.ErrConflict
+	}
+	if task.Owner == "" || task.Owner == owner {
+		return model.Task{}, store.ErrInvalidInput
+	}
+	actor, _ := model.ActorFrom(ctx)
+	if actor.Name != task.Owner {
+		if err := s.store.RequireProject(ctx, task.ProjectID, store.Admin); err != nil {
+			if errors.Is(err, store.ErrPermissionDenied) {
+				return model.Task{}, ErrOwnerRequired
+			}
+			return model.Task{}, err
+		}
+	}
+	changes := map[string]model.FieldChange{"owner": {From: task.Owner, To: owner}}
+	task.Owner = owner
+	err = s.store.UpdateTask(ctx, &task, version, model.EventTransferred, changes)
 	return task, err
 }
 

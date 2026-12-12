@@ -146,13 +146,13 @@ taskagent projects delete <project-id>
 taskagent add --project <project-id-or-name> --title "Task title"
 taskagent list --project <project-id-or-name> --status todo
 taskagent show <task-id>
-taskagent update <task-id> --title "Updated title" --tags "docs,api"
-taskagent move <task-id> in-progress
+taskagent update <task-id> --title "Updated title" --tags "docs,api" --expect-version 1
+taskagent move <task-id> todo --expect-version 2
 taskagent history <task-id>
 taskagent delete <task-id>
 ```
 
-Every task has a `version` that goes up on each change. Pass `--expect-version <n>` to `update` or `move` when several agents may edit the same task: if someone changed it after you read version `n`, the command fails instead of overwriting their change, and you can re-read and retry.
+`update`, `move`, `claim` and `transfer` require `--expect-version <n>` from `taskagent show`. If someone changed the task, review the new version before retrying. Older scripts that omit the version now fail.
 
 Valid task statuses are:
 
@@ -168,15 +168,17 @@ The same server accepts stateless Streamable HTTP at `/mcp`. Point each client a
 
 Readers can use `list_projects`, `search_tasks`, `get_task` and `task_history`. Filter by `project_id` or `status` and page with `limit` (default 50, maximum 100) and `offset`.
 
-Writers can use `create_task` to add a backlog task. For `claim_task`, `update_task` and `record_note`, send the `id` and `version` from `get_task`. After a conflict, review the latest task and history before retrying.
+Writers can use `create_task` to add a backlog task. For `claim_task`, `transfer_task`, `update_task` and `record_note`, send the `id` and `version` from `get_task`. After a conflict, review the latest task and history before retrying.
 
-- A claim records the authenticated user as owner without locking edits or moving the task. Another writer cannot take over a claim. Transferring a task to another project clears ownership.
+- A claim records the authenticated user as owner without locking edits or moving the task. The owner or a project admin can transfer it to another active writer by username (`owner`). For example, after revoking the runner's access, an admin can run `taskagent transfer "$id" orb --expect-version 4`. History records who transferred the claim and both owners. Moving to another project clears ownership.
 - Updates change only the supplied title, description, tags or status.
 - Notes append `kind` (`decision` or `evidence`), `text` (up to 5,000 bytes) and `source` (up to 2,048 bytes) to history. Sources are references, not copied files. Repeating a note with a new version adds another entry.
 
 Run `go test ./internal/handler -run TestMCPHandoff -count=1` to exercise the tools against a temporary server and synthetic projects without registering a remote connection.
 
 ## Finding existing work
+
+When creating work from feedback, share a stable `create_key` across accounts and clients (`POST /tasks`, MCP `create_task` or CLI `add --create-key meeting:42:01:22`). Use up to 256 bytes with no surrounding whitespace. Replaying the same project, key, title, description, initial status and tags returns the current task without another history entry. A different request, deletion or move out of the project returns a conflict. Use distinct suffixes such as `:preview` and `:editor` for intentional splits. Without a key every call creates a task. Add the source record separately for search and attribution.
 
 `taskagent list --query`, `GET /tasks?query=…` and MCP `search_tasks` use the same search. Results include closed tasks by default and only projects the caller can read.
 
@@ -253,11 +255,12 @@ Core endpoints:
 | `GET` | `/tasks` | List tasks; supports `query`, `project_id`, `status`, `limit`, and `offset` |
 | `POST` | `/tasks` | Create a task |
 | `GET` | `/tasks/{id}` | Get a task |
-| `PUT` | `/tasks/{id}` | Update the fields sent; optional `version` |
-| `PATCH` | `/tasks/{id}/move` | Move a task to another status; optional `version` |
+| `PUT` | `/tasks/{id}` | Update the fields sent; requires `version` |
+| `PATCH` | `/tasks/{id}/move` | Move a task to another status; requires `version` |
 | `DELETE` | `/tasks/{id}` | Delete a task |
 | `GET` | `/tasks/{id}/history` | List who changed the task, when, and what changed |
 | `POST` | `/tasks/{id}/claim` | Claim as the authenticated user; requires `version` |
+| `POST` | `/tasks/{id}/transfer` | Transfer a claim; requires `owner` and `version` |
 | `GET` | `/tasks/{id}/handoff` | Read task, plan, reverse dependencies and records |
 | `PUT` | `/tasks/{id}/handoff` | Replace plan or append one record; requires `version` |
 | `GET` | `/auth/me` | Show the current key's metadata and user (`taskagent whoami` returns one object) |
@@ -307,7 +310,7 @@ Move a task:
 curl -X PATCH http://localhost:8080/tasks/<task-id>/move \
   -H "X-API-Key: <key>" \
   -H "Content-Type: application/json" \
-  -d '{"status":"in-progress"}'
+  -d '{"status":"todo","version":1}'
 ```
 
 Update only some fields, and only if nobody changed the task since you read version 3:

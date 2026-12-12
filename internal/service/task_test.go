@@ -126,7 +126,7 @@ func TestTaskService_MoveTask_ValidTransitions(t *testing.T) {
 			taskID := seedTask(t, s, projectID, tt.from)
 
 			// act
-			_, err := svc.MoveTask(ctx, taskID, tt.to, nil)
+			_, err := svc.MoveTask(ctx, taskID, tt.to, 1)
 
 			// assert
 			if err != nil {
@@ -175,7 +175,7 @@ func TestTaskService_MoveTask_InvalidTransitions(t *testing.T) {
 			taskID := seedTask(t, s, projectID, tt.from)
 
 			// act
-			_, err := svc.MoveTask(ctx, taskID, tt.to, nil)
+			_, err := svc.MoveTask(ctx, taskID, tt.to, 1)
 
 			// assert
 			var target *InvalidTransitionError
@@ -192,7 +192,7 @@ func TestTaskService_MoveTask_TaskNotFound(t *testing.T) {
 	ctx := context.Background()
 
 	// act
-	_, err := svc.MoveTask(ctx, "-1", model.StatusInProgress, nil)
+	_, err := svc.MoveTask(ctx, "-1", model.StatusInProgress, 1)
 
 	// assert
 	if !errors.Is(err, store.ErrNotFound) {

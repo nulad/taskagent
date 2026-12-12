@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,8 @@ func (s *Store) statusExists(ctx context.Context, name string) (bool, error) {
 	}
 	return exists, nil
 }
+
+var ErrCreateKey = errors.New("create key already used for different or unavailable work in this project")
 
 func (s *Store) CreateTask(ctx context.Context, task *model.Task) error {
 	if task == nil || task.ProjectID == "" || task.Title == "" {
@@ -50,6 +53,40 @@ func (s *Store) CreateTask(ctx context.Context, task *model.Task) error {
 		return err
 	}
 	defer tx.Rollback()
+	if task.CreateKey != nil {
+		key := *task.CreateKey
+		task.CreateKey = nil
+		if key == "" || len(key) > 256 || strings.TrimSpace(key) != key || strings.ContainsRune(key, 0) {
+			return ErrInvalidInput
+		}
+		// Compare the original request, not the task after subsequent edits.
+		body, err := json.Marshal(model.Task{Title: task.Title, Description: task.Description, Status: task.Status, Tags: task.Tags})
+		if err != nil {
+			return err
+		}
+		hash := sha256.Sum256(body)
+		var id string
+		err = tx.QueryRowContext(ctx, `INSERT INTO task_create_keys(project_uuid,create_key,task_uuid,request_hash)
+			VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING task_uuid`, task.ProjectID, key, task.ID, hash[:]).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = tx.QueryRowContext(ctx, `SELECT task_uuid FROM task_create_keys WHERE project_uuid=? AND create_key=? AND request_hash=?`, task.ProjectID, key, hash[:]).Scan(&id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrCreateKey
+			}
+			if err != nil {
+				return err
+			}
+			current, err := getTask(ctx, tx, id)
+			if errors.Is(err, ErrNotFound) || err == nil && current.ProjectID != task.ProjectID {
+				return ErrCreateKey
+			}
+			*task = current
+			return err
+		}
+		if err != nil {
+			return err
+		}
+	}
 	if err := insertTask(ctx, tx, task); err != nil {
 		return err
 	}
@@ -123,6 +160,12 @@ func insertTaskEvent(ctx context.Context, tx *sql.Tx, taskID, projectID string, 
 }
 
 func (s *Store) GetTask(ctx context.Context, id string) (model.Task, error) {
+	return getTask(ctx, s.DB, id)
+}
+
+func getTask(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id string) (model.Task, error) {
 	if id == "" {
 		return model.Task{}, ErrInvalidInput
 	}
@@ -147,7 +190,7 @@ func (s *Store) GetTask(ctx context.Context, id string) (model.Task, error) {
 		`
 
 	var task model.Task
-	err := s.DB.QueryRowContext(ctx, query, id).Scan(
+	err := db.QueryRowContext(ctx, query, id).Scan(
 		&task.ID,
 		&task.ProjectID,
 		&task.Title,
@@ -161,14 +204,11 @@ func (s *Store) GetTask(ctx context.Context, id string) (model.Task, error) {
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			logging.LogWithError(ctx, s.logger, "task not found", err, slog.String("task_id", id))
 			return model.Task{}, ErrNotFound
 		}
-		logging.LogWithError(ctx, s.logger, "failed to get task", err, slog.String("task_id", id))
 		return model.Task{}, err
 	}
 	if err := json.Unmarshal([]byte(tagsJSON), &task.Tags); err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to unmarshal task tags", err, slog.String("task_id", id))
 		return model.Task{}, err
 	}
 
@@ -356,6 +396,21 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 		return ErrConflict
 	}
 
+	// Check the recipient while holding the write lock so revocation cannot
+	// slip between the permission check and the ownership change.
+	if action == model.EventTransferred {
+		var eligible bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM users u WHERE u.name=? AND u.active AND (u.is_admin OR EXISTS(
+				SELECT 1 FROM user_project_permissions p WHERE p.user_id=u.id
+				AND p.project_uuid=? AND p.can_read AND p.can_write)))`, task.Owner, task.ProjectID).Scan(&eligible)
+		if err != nil {
+			return err
+		}
+		if !eligible {
+			return ErrInvalidInput
+		}
+	}
 	if _, moving := changes["project_id"]; moving {
 		if err := checkDependents(ctx, tx, task.ID); err != nil {
 			return err

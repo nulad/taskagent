@@ -20,6 +20,7 @@ type ApiKey struct {
 }
 
 type Task struct {
+	CreateKey   *string    `json:"create_key,omitempty"` // Input only, scoped to the original project.
 	ID          string     `json:"id"`
 	ProjectID   string     `json:"project_id"`
 	Title       string     `json:"title"`
@@ -32,8 +33,7 @@ type Task struct {
 	UpdatedAt   string     `json:"updated_at"`
 }
 
-// TaskPatch is a partial task update: nil fields stay unchanged. When Version
-// is set, the update applies only if the task is still at that version.
+// TaskPatch requires the version read by the caller. Nil fields stay unchanged.
 // ID, Owner, CreatedAt, and UpdatedAt are accepted so clients can send back a task
 // they read, but they are ignored.
 type TaskPatch struct {
@@ -44,7 +44,7 @@ type TaskPatch struct {
 	Description *string     `json:"description,omitempty"`
 	Status      *TaskStatus `json:"status,omitempty"`
 	Tags        *[]string   `json:"tags,omitempty"`
-	Version     *int64      `json:"version,omitempty"`
+	Version     int64       `json:"version"`
 	CreatedAt   *string     `json:"created_at,omitempty"`
 	UpdatedAt   *string     `json:"updated_at,omitempty"`
 }
@@ -68,13 +68,14 @@ type FieldChange struct {
 }
 
 const (
-	EventCreated  = "created"
-	EventUpdated  = "updated"
-	EventMoved    = "moved"
-	EventDeleted  = "deleted"
-	EventClaimed  = "claimed"
-	EventEvidence = "evidence"
-	EventDecision = "decision"
+	EventCreated     = "created"
+	EventUpdated     = "updated"
+	EventMoved       = "moved"
+	EventDeleted     = "deleted"
+	EventClaimed     = "claimed"
+	EventTransferred = "transferred"
+	EventEvidence    = "evidence"
+	EventDecision    = "decision"
 )
 
 type TaskStatus string

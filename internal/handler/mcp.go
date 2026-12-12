@@ -30,10 +30,15 @@ type searchInput struct {
 	Offset    int               `json:"offset,omitempty"`
 }
 type createInput struct {
+	CreateKey   *string  `json:"create_key,omitempty"`
 	ProjectID   string   `json:"project_id"`
 	Title       string   `json:"title"`
 	Description string   `json:"description,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
+}
+type transferInput struct {
+	taskRevision
+	Owner string `json:"owner"`
 }
 type editInput struct {
 	taskRevision
@@ -82,8 +87,8 @@ func NewMCPHandler(projects *service.ProjectService, tasks *service.TaskService)
 		rows, err := tasks.ListTaskEvents(ctx, in.ID)
 		return eventList{rows}, err
 	})
-	addTool(server, "create_task", "Create a backlog task. If the response is lost, search before retrying to avoid duplicates.", func(ctx context.Context, in createInput) (model.Task, error) {
-		task := model.Task{ProjectID: in.ProjectID, Title: in.Title, Description: in.Description, Tags: in.Tags}
+	addTool(server, "create_task", "Create a backlog task. For feedback, use a stable project-wide create_key such as meeting:42:01:22. Identical retries return the current task. Give intentional splits distinct suffixes. Without a key each call creates another task.", func(ctx context.Context, in createInput) (model.Task, error) {
+		task := model.Task{CreateKey: in.CreateKey, ProjectID: in.ProjectID, Title: in.Title, Description: in.Description, Tags: in.Tags}
 		if v := validateTaskCreate(&task); v.hasErrors() {
 			return model.Task{}, v
 		}
@@ -93,8 +98,11 @@ func NewMCPHandler(projects *service.ProjectService, tasks *service.TaskService)
 	addTool(server, "claim_task", "Claim an unowned task as the authenticated user. This does not change status or prevent other writers from editing.", func(ctx context.Context, in taskRevision) (model.Task, error) {
 		return tasks.ClaimTask(ctx, in.ID, in.Version)
 	})
+	addTool(server, "transfer_task", "Transfer a claim to another writer by username. Only the current owner or a project admin can transfer it. Use claim_task for unowned tasks.", func(ctx context.Context, in transferInput) (model.Task, error) {
+		return tasks.TransferTask(ctx, in.ID, in.Version, in.Owner)
+	})
 	addTool(server, "update_task", "Edit only the supplied fields. Status changes follow the task workflow. Send an empty tags array to clear tags.", func(ctx context.Context, in editInput) (model.Task, error) {
-		patch := model.TaskPatch{Version: &in.Version, Title: in.Title, Description: in.Description, Tags: in.Tags, Status: in.Status}
+		patch := model.TaskPatch{Version: in.Version, Title: in.Title, Description: in.Description, Tags: in.Tags, Status: in.Status}
 		if v := validateTaskUpdate(&patch); v.hasErrors() {
 			return model.Task{}, v
 		}
@@ -117,6 +125,7 @@ func addTool[In, Out any](server *mcp.Server, name, description string, call fun
 		var validation *validationErrors
 		switch {
 		case err == nil, errors.As(err, &transition), errors.As(err, &validation):
+		case errors.Is(err, store.ErrCreateKey), errors.Is(err, service.ErrOwnerRequired), errors.Is(err, service.ErrVersionRequired):
 		case errors.Is(err, store.ErrConflict):
 			err = errors.New("version conflict: use get_task and review the latest changes before retrying")
 		case errors.Is(err, store.ErrNotFound):

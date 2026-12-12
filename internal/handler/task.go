@@ -30,6 +30,7 @@ func RegisterTaskRoutes(mux *http.ServeMux, handler *TaskHandler) {
 	mux.HandleFunc("GET /tasks/{id}/handoff", handler.handleHandoff)
 	mux.HandleFunc("PUT /tasks/{id}/handoff", handler.handleHandoff)
 	mux.HandleFunc("POST /tasks/{id}/claim", handler.handleClaim)
+	mux.HandleFunc("POST /tasks/{id}/transfer", handler.handleTransfer)
 	mux.HandleFunc("GET /tasks", handler.handleList)
 }
 
@@ -71,6 +72,24 @@ func (h *TaskHandler) handleClaim(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, task)
 }
 
+func (h *TaskHandler) handleTransfer(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Version int64  `json:"version"`
+		Owner   string `json:"owner"`
+	}
+	if readJSON(r, &in) != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	id := pathParam(r, "id")
+	task, err := h.service.TransferTask(r.Context(), id, in.Version, in.Owner)
+	if err != nil {
+		h.writeTaskWriteError(w, r, id, err, "failed to transfer task")
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
 func (h *TaskHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var task model.Task
 	err := readJSON(r, &task)
@@ -95,16 +114,7 @@ func (h *TaskHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resultTask, err := h.service.GetTask(r.Context(), task.ID)
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "failed to retrieve task",
-			"error", err,
-			"task_id", task.ID,
-		)
-		writeError(w, http.StatusInternalServerError, "failed to retrieve task")
-		return
-	}
-	writeJSON(w, http.StatusCreated, resultTask)
+	writeJSON(w, http.StatusCreated, task)
 
 }
 
@@ -161,7 +171,7 @@ func (h *TaskHandler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 type moveRequest struct {
 	Status  model.TaskStatus `json:"status"`
-	Version *int64           `json:"version,omitempty"`
+	Version int64            `json:"version"`
 }
 
 func (h *TaskHandler) handleMove(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +212,10 @@ func (h *TaskHandler) handleMove(w http.ResponseWriter, r *http.Request) {
 func (h *TaskHandler) writeTaskWriteError(w http.ResponseWriter, r *http.Request, taskID string, err error, message string) {
 	var transition *service.InvalidTransitionError
 	switch {
+	case errors.Is(err, service.ErrOwnerRequired):
+		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, service.ErrVersionRequired):
+		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrPermissionDenied):
 		writeError(w, http.StatusForbidden, "project write access required")
 	case errors.As(err, &transition):
@@ -212,7 +226,7 @@ func (h *TaskHandler) writeTaskWriteError(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid task data")
 	case errors.Is(err, store.ErrImportProtected):
 		writeError(w, http.StatusConflict, store.ErrImportProtected.Error())
-	case errors.Is(err, service.ErrRecordKey), errors.Is(err, service.ErrClaimed), errors.Is(err, store.ErrLinked), errors.Is(err, store.ErrLinearIdentity):
+	case errors.Is(err, store.ErrCreateKey), errors.Is(err, service.ErrRecordKey), errors.Is(err, service.ErrClaimed), errors.Is(err, store.ErrLinked), errors.Is(err, store.ErrLinearIdentity):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrConflict):
 		current, getErr := h.service.GetTask(r.Context(), taskID)
@@ -298,8 +312,7 @@ func validateTaskCreate(t *model.Task) *validationErrors {
 }
 
 // validateTaskUpdate applies the same length, tag, and status rules for PUT
-// /tasks/{id} requests. No field is mandatory, since callers may change only
-// some fields, but a field that is sent must be valid.
+// /tasks/{id} requests. The service checks the revision after access checks.
 func validateTaskUpdate(p *model.TaskPatch) *validationErrors {
 	verrs := newValidationErrors()
 

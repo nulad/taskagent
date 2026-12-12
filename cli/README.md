@@ -49,7 +49,10 @@ taskagent add --title "Task" --project <id>   # Add a task
 taskagent list                                # List tasks
 taskagent list --query 'PDF edit'             # All terms, including closed tasks and sources
 taskagent list --query PAJ-276                # Exact linked number or Linear issue URL
-taskagent move <id> <status>                  # Change task status
+taskagent add --project <id> --title "Edit PDF" --create-key meeting:42:01:22  # Retry safely
+taskagent show <id>                           # Read version and owner
+taskagent move <id> <status> --expect-version 2  # Change task status
+taskagent transfer <id> orb --expect-version 3  # Hand a claim to another writer
 taskagent update <id> --title "New" --expect-version 3  # Edit only if still at version 3
 taskagent history <id>                        # Who changed what, and when
 ```

@@ -28,6 +28,24 @@ def test_handoff_commands() -> None:
             == 0
         )
         request.assert_called_with("POST", "/tasks/abc/claim", json={"version": 2})
+        assert (
+            runner.invoke(
+                main, ["transfer", "abc", "orb", "--expect-version", "3"]
+            ).exit_code
+            == 0
+        )
+        request.assert_called_with(
+            "POST", "/tasks/abc/transfer", json={"version": 3, "owner": "orb"}
+        )
+        assert (
+            runner.invoke(
+                main, ["update", "abc", "--title", "New", "--expect-version", "4"]
+            ).exit_code
+            == 0
+        )
+        request.assert_called_with(
+            "PUT", "/tasks/abc", json={"version": 4, "title": "New"}
+        )
         assert runner.invoke(main, ["handoff", "abc"]).exit_code == 0
         request.assert_called_with("GET", "/tasks/abc/handoff")
         result = runner.invoke(
@@ -107,11 +125,15 @@ def test_task_add() -> None:
                     "Test Task",
                     "--project",
                     "12345678-1234-1234-1234-123456789012",
+                    "--create-key",
+                    "demo:42",
                 ],
             )
             assert result.exit_code == 0
             # Should call request once for creating the task
-            assert mock_client.request.called
+            assert (
+                mock_client.request.call_args.kwargs["json"]["create_key"] == "demo:42"
+            )
 
 
 def test_task_move() -> None:
@@ -130,14 +152,27 @@ def test_task_move() -> None:
             )
             mock_load.return_value = mock_config
 
-            result = runner.invoke(main, ["move", "task-1", "todo"])
+            result = runner.invoke(
+                main, ["move", "task-1", "todo", "--expect-version", "7"]
+            )
             assert result.exit_code == 0
+            mock_client.request.assert_called_with(
+                "PATCH", "/tasks/task-1/move", json={"version": 7, "status": "todo"}
+            )
+
+
+def test_version_required() -> None:
+    for args in (["move", "abc", "todo"], ["update", "abc", "--title", "New"]):
+        result = CliRunner().invoke(main, args)
+        assert result.exit_code == 2 and "--expect-version" in result.output
 
 
 def test_task_move_invalid_status() -> None:
     """Test task move with invalid status."""
     runner = CliRunner()
-    result = runner.invoke(main, ["move", "task-1", "invalid-status"])
+    result = runner.invoke(
+        main, ["move", "task-1", "invalid-status", "--expect-version", "1"]
+    )
     assert result.exit_code == 2
     assert "invalid status" in result.output.lower()
 

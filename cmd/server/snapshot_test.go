@@ -50,7 +50,7 @@ func TestBackupRestore(t *testing.T) {
 	if err := s.CreateTask(ctx, &task); err != nil {
 		t.Fatal(err)
 	}
-	task, err = service.NewTaskService(s, slog.Default()).MoveTask(ctx, task.ID, model.StatusTodo, &task.Version)
+	task, err = service.NewTaskService(s, slog.Default()).MoveTask(ctx, task.ID, model.StatusTodo, task.Version)
 	if err != nil {
 		t.Fatal(err)
 	}

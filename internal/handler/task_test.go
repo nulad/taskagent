@@ -415,15 +415,16 @@ func TestTaskHandler(t *testing.T) {
 			path: func(baseURL string, seed *taskHandlerSeed) string {
 				return baseURL + "/tasks/" + seed.taskID
 			},
-			body: map[string]string{
-				"id":     "WRONG-ID-SHOULD-BE-IGNORED",
-				"title":  "Alpha Updated",
-				"status": string(model.StatusBacklog),
+			body: map[string]any{
+				"version": 1,
+				"id":      "WRONG-ID-SHOULD-BE-IGNORED",
+				"title":   "Alpha Updated",
+				"status":  string(model.StatusBacklog),
 			},
 			setup: func(t *testing.T, s *store.Store, body any) *taskHandlerSeed {
 				projectID := seedProject(t, s, "Proj")
 				taskID := seedTask(t, s, projectID, "Alpha")
-				body.(map[string]string)["project_id"] = projectID
+				body.(map[string]any)["project_id"] = projectID
 				return &taskHandlerSeed{projectID: projectID, taskID: taskID}
 			},
 			wantStatus: http.StatusOK,
@@ -480,7 +481,7 @@ func TestTaskHandler(t *testing.T) {
 			path: func(baseURL string, seed *taskHandlerSeed) string {
 				return baseURL + "/tasks/" + seed.taskID + "/move"
 			},
-			body: map[string]string{"status": string(model.StatusTodo)},
+			body: map[string]any{"status": model.StatusTodo, "version": 1},
 			setup: func(t *testing.T, s *store.Store, _ any) *taskHandlerSeed {
 				projectID := seedProject(t, s, "Proj")
 				taskID := seedTask(t, s, projectID, "MoveMe")
@@ -510,7 +511,7 @@ func TestTaskHandler(t *testing.T) {
 			path: func(baseURL string, seed *taskHandlerSeed) string {
 				return baseURL + "/tasks/" + seed.taskID + "/move"
 			},
-			body: map[string]string{"status": string(model.StatusDone)},
+			body: map[string]any{"status": model.StatusDone, "version": 1},
 			setup: func(t *testing.T, s *store.Store, _ any) *taskHandlerSeed {
 				projectID := seedProject(t, s, "Proj")
 				taskID := seedTask(t, s, projectID, "Stuck")

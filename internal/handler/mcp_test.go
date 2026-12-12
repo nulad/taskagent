@@ -46,7 +46,7 @@ func TestMCPHandoff(t *testing.T) {
 	grant("orb", "read")
 	a, b := runner.connectMCP(t), orb.connectMCP(t)
 	tools, err := b.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 10 {
+	if err != nil || len(tools.Tools) != 11 {
 		t.Fatalf("tool discovery: %v %v", tools, err)
 	}
 	call := func(c *mcp.ClientSession, name string, input args, wantError string, out any) {
@@ -71,7 +71,8 @@ func TestMCPHandoff(t *testing.T) {
 		t.Fatal(projects)
 	}
 	var task model.Task
-	call(a, "create_task", args{"project_id": project.ID, "title": "Sample", "description": "100% ready"}, "", &task)
+	create := args{"project_id": project.ID, "title": "Sample", "description": "100% ready", "create_key": "demo:42"}
+	call(a, "create_task", create, "", &task)
 	runner.doJSONRequest(t, "POST", "/tasks", model.Task{ProjectID: project.ID, Title: "1000"}, 201, nil)
 	var page taskList
 	call(b, "search_tasks", args{"query": "100%"}, "", &page)
@@ -130,7 +131,19 @@ func TestMCPHandoff(t *testing.T) {
 			t.Fatal(query, found)
 		}
 	}
-	admin.doJSONRequest(t, "PUT", "/tasks/"+task.ID, args{"project_id": hidden.ID}, 200, nil)
+	var replay model.Task
+	call(b, "create_task", create, "", &replay)
+	if replay.ID != task.ID || replay.Version != 8 || replay.Title != "Edited" {
+		t.Fatal(replay)
+	}
+	transfer := args{"id": task.ID, "version": 8, "owner": "orb"}
+	call(b, "transfer_task", transfer, "only the current owner", nil)
+	call(a, "transfer_task", transfer, "", &replay)
+	if replay.Owner != "orb" || replay.Version != 9 {
+		t.Fatal(replay)
+	}
+	admin.doJSONRequest(t, "PUT", "/tasks/"+task.ID, args{"project_id": hidden.ID, "version": 9}, 200, nil)
+	call(b, "create_task", create, "create key already used", nil)
 	var found []model.Task
 	admin.doJSONRequest(t, "GET", "/tasks?query=output", nil, 200, &found)
 	if len(found) != 0 {

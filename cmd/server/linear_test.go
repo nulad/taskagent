@@ -129,11 +129,11 @@ func TestLinearRehearsal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tasks.UpdateTask(ctx, prereq, model.TaskPatch{ProjectID: &target}); !errors.Is(err, store.ErrImportProtected) {
+	if _, err := tasks.UpdateTask(ctx, prereq, model.TaskPatch{ProjectID: &target, Version: reverse.Task.Version}); !errors.Is(err, store.ErrImportProtected) {
 		t.Fatal("import transferred", err)
 	}
 	title := "Edited after cutover"
-	edited, err := tasks.UpdateTask(ctx, id, model.TaskPatch{Title: &title, Version: &handoff.Task.Version})
+	edited, err := tasks.UpdateTask(ctx, id, model.TaskPatch{Title: &title, Version: handoff.Task.Version})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestLinearRehearsal(t *testing.T) {
 	if load(apply, false).FrozenAt != report.FrozenAt {
 		t.Fatal("retry reopened batch")
 	}
-	if _, err := tasks.MoveTask(ctx, id, model.StatusInProgress, nil); !errors.Is(err, store.ErrImportProtected) {
+	if _, err := tasks.MoveTask(ctx, id, model.StatusInProgress, edited.Version+1); !errors.Is(err, store.ErrImportProtected) {
 		t.Fatal("write after freeze", err)
 	}
 	if _, err := tasks.ClaimTask(ctx, prereq, reverse.Task.Version); !errors.Is(err, store.ErrImportProtected) {
@@ -181,7 +181,7 @@ func TestLinearRehearsal(t *testing.T) {
 	if _, err := tasks.UpdateHandoff(ctx, other.ID, model.HandoffChange{Version: 1, Plan: &model.Plan{DependsOn: []string{id}}}); !errors.Is(err, store.ErrInvalidInput) {
 		t.Fatal("cross-batch edge", err)
 	}
-	if _, err := tasks.MoveTask(ctx, other.ID, model.StatusTodo, nil); err != nil {
+	if _, err := tasks.MoveTask(ctx, other.ID, model.StatusTodo, other.Version); err != nil {
 		t.Fatal(err)
 	}
 	rollback[2] = output + ".retry"

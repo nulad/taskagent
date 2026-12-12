@@ -214,7 +214,16 @@ def projects_delete(project_id: str) -> None:
 @click.option("--project", required=True, help="Project ID or name")
 @click.option("--description", help="Task description")
 @click.option("--tags", help="Comma-separated tags")
-def add(title: str, project: str, description: str | None, tags: str | None) -> None:
+@click.option(
+    "--create-key", help="Stable feedback identifier for retries in this project"
+)
+def add(
+    title: str,
+    project: str,
+    description: str | None,
+    tags: str | None,
+    create_key: str | None,
+) -> None:
     """Add a new task."""
     from taskagent_cli.api import TaskAgentClient
     from taskagent_cli.config import load_config, require_auth_config
@@ -231,6 +240,8 @@ def add(title: str, project: str, description: str | None, tags: str | None) -> 
         "title": title,
         "project_id": project_id,
     }
+    if create_key is not None:
+        payload["create_key"] = create_key
     if description is not None:
         payload["description"] = description
     if tags is not None:
@@ -317,17 +328,13 @@ def show(task_id: str, output_format: str) -> None:
 @click.option("--title", help="New task title")
 @click.option("--description", help="New task description")
 @click.option("--tags", help="New comma-separated tags")
-@click.option(
-    "--expect-version",
-    type=int,
-    help="Fail instead of overwriting if the task is no longer at this version",
-)
+@click.option("--expect-version", required=True, type=click.IntRange(min=1))
 def update(
     task_id: str,
     title: str | None,
     description: str | None,
     tags: str | None,
-    expect_version: int | None,
+    expect_version: int,
 ) -> None:
     """Update a task. Only the given fields change."""
     from taskagent_cli.api import TaskAgentClient
@@ -343,9 +350,7 @@ def update(
     config = load_config()
     require_auth_config(config)
 
-    payload: dict[str, str | int | list[str]] = {}
-    if expect_version is not None:
-        payload["version"] = expect_version
+    payload: dict[str, str | int | list[str]] = {"version": expect_version}
     if title is not None:
         payload["title"] = title
     if description is not None:
@@ -378,12 +383,8 @@ def delete(task_id: str) -> None:
 @main.command()
 @click.argument("task_id")
 @click.argument("status")
-@click.option(
-    "--expect-version",
-    type=int,
-    help="Fail instead of moving if the task is no longer at this version",
-)
-def move(task_id: str, status: str, expect_version: int | None) -> None:
+@click.option("--expect-version", required=True, type=click.IntRange(min=1))
+def move(task_id: str, status: str, expect_version: int) -> None:
     """Move a task to a different status."""
     from taskagent_cli.api import TaskAgentClient
     from taskagent_cli.config import load_config, require_auth_config
@@ -398,9 +399,7 @@ def move(task_id: str, status: str, expect_version: int | None) -> None:
     config = load_config()
     require_auth_config(config)
 
-    payload: dict[str, str | int] = {"status": status}
-    if expect_version is not None:
-        payload["version"] = expect_version
+    payload = {"status": status, "version": expect_version}
     client = TaskAgentClient(config.server, config.api_key, config.timeout)
     result = client.request("PATCH", f"/tasks/{task_id}/move", json=payload)
     print_json(result)
@@ -420,6 +419,27 @@ def claim(task_id: str, expect_version: int) -> None:
     print_json(
         client.request(
             "POST", f"/tasks/{task_id}/claim", json={"version": expect_version}
+        )
+    )
+
+
+@main.command()
+@click.argument("task_id")
+@click.argument("owner")
+@click.option("--expect-version", required=True, type=click.IntRange(min=1))
+def transfer(task_id: str, owner: str, expect_version: int) -> None:
+    """Transfer a claim to another writer as its owner or a project admin."""
+    from taskagent_cli.api import TaskAgentClient
+    from taskagent_cli.config import load_config, require_auth_config
+
+    config = load_config()
+    require_auth_config(config)
+    client = TaskAgentClient(config.server, config.api_key, config.timeout)
+    print_json(
+        client.request(
+            "POST",
+            f"/tasks/{task_id}/transfer",
+            json={"owner": owner, "version": expect_version},
         )
     )
 

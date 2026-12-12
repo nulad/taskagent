@@ -387,9 +387,10 @@ func TestTaskListFilteringAndEmptyArrays(t *testing.T) {
 		model.StatusDone,
 	}
 	for _, nextStatus := range statuses {
-		moveReq := map[string]model.TaskStatus{"status": nextStatus}
+		moveReq := moveRequest{Status: nextStatus, Version: taskToComplete.Version}
 		var updatedTask model.Task
 		h.doJSONRequest(t, "PATCH", "/tasks/"+taskToComplete.ID+"/move", moveReq, http.StatusOK, &updatedTask)
+		taskToComplete.Version = updatedTask.Version
 		if updatedTask.Status != nextStatus {
 			t.Errorf("expected status %q, got %q", nextStatus, updatedTask.Status)
 		}
@@ -499,11 +500,10 @@ func TestTaskLifecycleE2E(t *testing.T) {
 
 	taskToMove := tasks[0]
 	for _, nextStatus := range statuses {
-		moveReq := map[string]model.TaskStatus{
-			"status": nextStatus,
-		}
+		moveReq := moveRequest{Status: nextStatus, Version: taskToMove.Version}
 		var updatedTask model.Task
 		h.doJSONRequest(t, "PATCH", "/tasks/"+taskToMove.ID+"/move", moveReq, http.StatusOK, &updatedTask)
+		taskToMove.Version = updatedTask.Version
 
 		// Verify the response body reports the requested status
 		if updatedTask.Status != nextStatus {
@@ -585,9 +585,7 @@ func TestTaskInvalidTransitionE2E(t *testing.T) {
 	h.doJSONRequest(t, "POST", "/tasks", taskReq, http.StatusCreated, &createdTask)
 
 	// 3. Attempt to move the task directly from backlog to done
-	moveReq := map[string]model.TaskStatus{
-		"status": model.StatusDone,
-	}
+	moveReq := moveRequest{Status: model.StatusDone, Version: createdTask.Version}
 
 	// 4. Assert the response status is 422 Unprocessable Entity and contains an error message
 	h.assertJSONError(t, "PATCH", "/tasks/"+createdTask.ID+"/move", moveReq, http.StatusUnprocessableEntity, "")
@@ -965,7 +963,9 @@ func TestTaskConcurrentEditsE2E(t *testing.T) {
 	}
 
 	// PUT cannot skip the status workflow; move with a stale version conflicts.
-	h.assertJSONError(t, "PUT", "/tasks/"+created.ID, map[string]any{"status": "done"}, http.StatusUnprocessableEntity, "invalid status transition")
+	h.assertJSONError(t, "PUT", "/tasks/"+created.ID, map[string]any{"description": "stale"}, 400, "version required")
+	h.assertJSONError(t, "PATCH", "/tasks/"+created.ID+"/move", map[string]any{"status": "todo"}, 400, "version required")
+	h.assertJSONError(t, "PUT", "/tasks/"+created.ID, map[string]any{"status": "done", "version": 2}, http.StatusUnprocessableEntity, "invalid status transition")
 	h.assertJSONError(t, "PATCH", "/tasks/"+created.ID+"/move", map[string]any{"status": "todo", "version": 1}, http.StatusConflict, "re-read")
 
 	var moved model.Task
@@ -1049,19 +1049,19 @@ func TestProjectAccessE2E(t *testing.T) {
 	orb.assertJSONError(t, "DELETE", item, nil, 403, "")
 	runner.assertJSONError(t, "PUT", path, model.Project{Name: "rename"}, 403, "")
 	runner.assertJSONError(t, "DELETE", path, nil, 403, "")
-	runner.assertJSONError(t, "PUT", item, map[string]string{"project_id": other.ID}, 404, "")
+	runner.assertJSONError(t, "PUT", item, map[string]any{"project_id": other.ID, "version": 1}, 404, "")
 	runner.assertJSONError(t, "PUT", "/tasks/"+hidden.ID, map[string]string{"project_id": pilot.ID}, 404, "")
 	runner.assertJSONError(t, "GET", "/tasks/"+hidden.ID+"/history", nil, 404, "")
 	// An edit accompanying a transfer must not expose previous field values.
 	transferred := "/tasks/" + hidden.ID
-	admin.doJSONRequest(t, "PUT", transferred, map[string]string{"project_id": pilot.ID, "title": "Shared"}, 200, nil)
-	runner.doJSONRequest(t, "PATCH", transferred+"/move", map[string]string{"status": "todo"}, 200, nil)
+	admin.doJSONRequest(t, "PUT", transferred, map[string]any{"project_id": pilot.ID, "title": "Shared", "version": 1}, 200, nil)
+	runner.doJSONRequest(t, "PATCH", transferred+"/move", moveRequest{Status: model.StatusTodo, Version: 2}, 200, nil)
 	var visible []model.TaskEvent
 	orb.doJSONRequest(t, "GET", transferred+"/history", nil, 200, &visible)
 	if len(visible) != 1 || visible[0].Action != model.EventMoved {
 		t.Fatal("unexpected history after transfer")
 	}
-	admin.doJSONRequest(t, "PUT", transferred, map[string]string{"project_id": other.ID}, 200, nil)
+	admin.doJSONRequest(t, "PUT", transferred, map[string]any{"project_id": other.ID, "version": 3}, 200, nil)
 	orb.assertJSONError(t, "GET", transferred+"/history", nil, 404, "")
 
 	grant(admin, "runner", "admin", 204)

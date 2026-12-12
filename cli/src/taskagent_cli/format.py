@@ -141,6 +141,8 @@ def render_task_detail(task: dict[str, Any]) -> str:
         f"ID:          {task.get('id', '')}",
         f"Title:       {task.get('title', '')}",
         f"Status:      {_status_color(status)}",
+        f"Version:     {task.get('version', '')}",
+        f"Owner:       {task.get('owner') or 'Unclaimed'}",
         f"Project:     {task.get('project_id', '')}",
         f"Description: {task.get('description', '') or ''}",
         f"Tags:        {tags_str}",
