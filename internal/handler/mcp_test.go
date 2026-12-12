@@ -1,0 +1,124 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nulad/taskagent/internal/model"
+)
+
+type keyTransport struct{ h *e2eHarness }
+
+func (k keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("X-API-Key", k.h.apiKey)
+	return k.h.client.Transport.RoundTrip(req)
+}
+
+func (h *e2eHarness) connectMCP(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: h.server.URL + "/mcp", HTTPClient: &http.Client{Transport: keyTransport{h}}, DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return session
+}
+
+func TestMCPHandoff(t *testing.T) {
+	admin := newE2EServer(t)
+	runner, _ := admin.account(t, "runner")
+	orb, keyID := admin.account(t, "orb")
+	var project, hidden model.Project
+	admin.doJSONRequest(t, "POST", "/projects", model.Project{Name: "pilot"}, 201, &project)
+	admin.doJSONRequest(t, "POST", "/projects", model.Project{Name: "other"}, 201, &hidden)
+	admin.doJSONRequest(t, "POST", "/tasks", model.Task{ProjectID: hidden.ID, Title: "100%"}, 201, nil)
+	type args = map[string]any
+	grant := func(name, role string) {
+		admin.doJSONRequest(t, "PUT", "/projects/"+project.ID+"/permissions", args{"user_name": name, "role": role}, 204, nil)
+	}
+	grant("runner", "write")
+	grant("orb", "read")
+	a, b := runner.connectMCP(t), orb.connectMCP(t)
+	tools, err := b.ListTools(t.Context(), nil)
+	if err != nil || len(tools.Tools) != 8 {
+		t.Fatalf("tool discovery: %v %v", tools, err)
+	}
+	call := func(c *mcp.ClientSession, name string, input args, wantError string, out any) {
+		t.Helper()
+		r, err := c.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: input})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		text := r.Content[0].(*mcp.TextContent).Text
+		if r.IsError != (wantError != "") || !strings.Contains(text, wantError) {
+			t.Fatalf("%s: got %s, expected error %q", name, text, wantError)
+		}
+		if out != nil {
+			if err := json.Unmarshal([]byte(text), out); err != nil || r.StructuredContent == nil {
+				t.Fatalf("%s: invalid result %s", name, text)
+			}
+		}
+	}
+	var projects projectList
+	call(b, "list_projects", args{}, "", &projects)
+	if len(projects.Projects) != 1 || projects.Projects[0].ID != project.ID {
+		t.Fatal(projects)
+	}
+	var task model.Task
+	call(a, "create_task", args{"project_id": project.ID, "title": "Sample", "description": "100% ready"}, "", &task)
+	runner.doJSONRequest(t, "POST", "/tasks", model.Task{ProjectID: project.ID, Title: "1000"}, 201, nil)
+	var page taskList
+	call(b, "search_tasks", args{"query": "100%"}, "", &page)
+	if len(page.Tasks) != 1 || page.Tasks[0].ID != task.ID {
+		t.Fatal(page)
+	}
+	ref := args{"id": task.ID, "version": 1}
+	call(b, "claim_task", ref, "permission denied", nil)
+	grant("orb", "write")
+	call(a, "claim_task", ref, "", &task)
+	call(b, "claim_task", ref, "version conflict", nil)
+	call(b, "claim_task", args{"id": task.ID, "version": 2}, "already claimed", nil)
+	call(b, "update_task", args{"id": task.ID, "version": 1, "title": "Stale"}, "version conflict", nil)
+	call(b, "update_task", args{"id": task.ID, "version": 2, "status": "done"}, "invalid status transition", nil)
+	call(b, "update_task", args{"id": task.ID, "version": 2, "status": "todo"}, "", nil)
+	call(b, "record_note", args{"id": task.ID, "version": 3, "kind": "decision", "source": " ", "text": "Unsourced"}, "invalid input", nil)
+	note := args{"id": task.ID, "version": 3, "kind": "decision", "source": "message:123", "text": "Use option B"}
+	call(b, "record_note", note, "", nil)
+	call(a, "record_note", note, "version conflict", nil)
+	note["kind"], note["source"], note["text"], note["version"] = "evidence", "run:45", "passed", 4
+	call(a, "record_note", note, "", nil)
+	var saved model.Task
+	orb.doJSONRequest(t, "GET", "/tasks/"+task.ID, nil, 200, &saved)
+	if saved.Owner != "runner" || saved.Status != "todo" || saved.Version != 5 || saved.Description != "100% ready" {
+		t.Fatal(saved)
+	}
+	orb.doJSONRequest(t, "PUT", "/tasks/"+task.ID, args{"owner": "orb", "title": "Edited", "version": 5}, 200, nil)
+	var read model.Task
+	call(a, "get_task", args{"id": task.ID}, "", &read)
+	if read.Owner != "runner" || read.Version != 6 || read.Title != "Edited" {
+		t.Fatal(read)
+	}
+	var history eventList
+	call(b, "task_history", args{"id": task.ID}, "", &history)
+	events := history.Events
+	if len(events) != 6 || events[1].Action != "claimed" || events[3].ActorName != "orb" || events[3].Action != "decision" || events[3].Changes["source"].To != "message:123" || events[4].Action != "evidence" || events[4].Changes["text"].To != "passed" {
+		t.Fatal(events)
+	}
+	admin.doJSONRequest(t, "PUT", "/tasks/"+task.ID, args{"project_id": hidden.ID}, 200, nil)
+	var moved model.Task
+	admin.doJSONRequest(t, "GET", "/tasks/"+task.ID, nil, 200, &moved)
+	if moved.Owner != "" {
+		t.Fatal("owner crossed project boundary")
+	}
+	call(b, "task_history", args{"id": task.ID}, "not found", nil)
+	admin.doJSONRequest(t, "DELETE", "/auth/keys/"+strconv.FormatInt(keyID, 10), nil, 204, nil)
+	if _, err := b.ListTools(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "Unauthorized") {
+		t.Fatalf("revoked key: %v", err)
+	}
+}

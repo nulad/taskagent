@@ -26,6 +26,7 @@ type Task struct {
 	Description string     `json:"description,omitempty"`
 	Status      TaskStatus `json:"status"`
 	Tags        []string   `json:"tags,omitempty"`
+	Owner       string     `json:"owner,omitempty"`
 	Version     int64      `json:"version"`
 	CreatedAt   string     `json:"created_at"`
 	UpdatedAt   string     `json:"updated_at"`
@@ -33,10 +34,11 @@ type Task struct {
 
 // TaskPatch is a partial task update: nil fields stay unchanged. When Version
 // is set, the update applies only if the task is still at that version.
-// ID, CreatedAt, and UpdatedAt are accepted so clients can send back a task
+// ID, Owner, CreatedAt, and UpdatedAt are accepted so clients can send back a task
 // they read, but they are ignored.
 type TaskPatch struct {
 	ID          *string     `json:"id,omitempty"`
+	Owner       *string     `json:"owner,omitempty"`
 	ProjectID   *string     `json:"project_id,omitempty"`
 	Title       *string     `json:"title,omitempty"`
 	Description *string     `json:"description,omitempty"`
@@ -66,10 +68,13 @@ type FieldChange struct {
 }
 
 const (
-	EventCreated = "created"
-	EventUpdated = "updated"
-	EventMoved   = "moved"
-	EventDeleted = "deleted"
+	EventCreated  = "created"
+	EventUpdated  = "updated"
+	EventMoved    = "moved"
+	EventDeleted  = "deleted"
+	EventClaimed  = "claimed"
+	EventEvidence = "evidence"
+	EventDecision = "decision"
 )
 
 type TaskStatus string
@@ -84,6 +89,7 @@ const (
 )
 
 type TaskFilter struct {
+	Query     string
 	ProjectID *string
 	Status    *TaskStatus
 	Limit     int

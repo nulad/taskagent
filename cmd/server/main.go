@@ -78,6 +78,7 @@ func runServer(cfg config.Config) error {
 	handler.RegisterProjectRoutes(protectedMux, projectHandler)
 	handler.RegisterTaskRoutes(protectedMux, taskHandler)
 	handler.RegisterAuthRoutes(protectedMux, authHandler)
+	protectedMux.Handle("/mcp", handler.NewMCPHandler(projectService, taskService))
 
 	protectedAPI := middleware.AuthMiddleware(appStore)(protectedMux)
 	mux.Handle("/", protectedAPI)

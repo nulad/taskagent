@@ -75,6 +75,7 @@ func newE2EServer(t *testing.T) *e2eHarness {
 	RegisterProjectRoutes(protectedMux, projectHandler)
 	RegisterTaskRoutes(protectedMux, taskHandler)
 	RegisterAuthRoutes(protectedMux, authHandler)
+	protectedMux.Handle("/mcp", NewMCPHandler(projectService, taskService))
 
 	protectedAPI := middleware.AuthMiddleware(appStore)(protectedMux)
 	mux.Handle("/", protectedAPI)
@@ -989,19 +990,20 @@ func TestTaskConcurrentEditsE2E(t *testing.T) {
 	}
 }
 
+func (admin *e2eHarness) account(t *testing.T, name string) (*e2eHarness, int64) {
+	t.Helper()
+	admin.doJSONRequest(t, "POST", "/auth/users", map[string]string{"name": name}, 201, nil)
+	var key createApiKeyResponse
+	admin.doJSONRequest(t, "POST", "/auth/keys", createApiKeyRequest{UserName: name, Label: name}, 201, &key)
+	client := *admin
+	client.apiKey = key.Key
+	return &client, key.ID
+}
+
 func TestProjectAccessE2E(t *testing.T) {
 	admin := newE2EServer(t)
-	account := func(name string) (*e2eHarness, int64) {
-		t.Helper()
-		admin.doJSONRequest(t, "POST", "/auth/users", map[string]string{"name": name}, 201, nil)
-		var key createApiKeyResponse
-		admin.doJSONRequest(t, "POST", "/auth/keys", createApiKeyRequest{UserName: name, Label: name}, 201, &key)
-		client := *admin
-		client.apiKey = key.Key
-		return &client, key.ID
-	}
-	runner, _ := account("runner")
-	orb, keyID := account("orb")
+	runner, _ := admin.account(t, "runner")
+	orb, keyID := admin.account(t, "orb")
 	var me model.ApiKey
 	orb.doJSONRequest(t, "GET", "/auth/me", nil, 200, &me)
 	if me.ID != keyID || me.UserName != "orb" {

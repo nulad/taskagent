@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/nulad/taskagent/internal/logging"
 	"github.com/nulad/taskagent/internal/model"
@@ -92,7 +93,7 @@ func (s *TaskService) taskFor(ctx context.Context, id string, role store.Role) (
 func (s *TaskService) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model.Task, error) {
 	tasks, err := s.store.ListTasks(ctx, filter)
 	if err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to list tasks", err, slog.Any("filter", filter))
+		logging.LogWithError(ctx, s.logger, "failed to list tasks", err)
 		return nil, err
 	}
 	return tasks, nil
@@ -129,6 +130,10 @@ func (s *TaskService) UpdateTask(ctx context.Context, id string, patch model.Tas
 		}
 		next.ProjectID = *patch.ProjectID
 		changes["project_id"] = model.FieldChange{From: current.ProjectID, To: next.ProjectID}
+		if current.Owner != "" {
+			next.Owner = ""
+			changes["owner"] = model.FieldChange{From: current.Owner, To: nil}
+		}
 	}
 	if patch.Title != nil && *patch.Title != current.Title {
 		next.Title = *patch.Title
@@ -162,6 +167,41 @@ func (s *TaskService) UpdateTask(ctx context.Context, id string, patch model.Tas
 		return model.Task{}, err
 	}
 	return next, nil
+}
+
+var ErrClaimed = errors.New("task already claimed")
+
+func (s *TaskService) ClaimTask(ctx context.Context, id string, version int64) (model.Task, error) {
+	task, err := s.taskFor(ctx, id, store.Write)
+	if err != nil {
+		return model.Task{}, err
+	}
+	if task.Version != version {
+		return model.Task{}, store.ErrConflict
+	}
+	if task.Owner != "" {
+		return model.Task{}, ErrClaimed
+	}
+	actor, _ := model.ActorFrom(ctx)
+	task.Owner = actor.Name
+	changes := map[string]model.FieldChange{"owner": {To: actor.Name}}
+	err = s.store.UpdateTask(ctx, &task, version, model.EventClaimed, changes)
+	return task, err
+}
+
+// Notes append to history without replacing a task's description. The version
+// check and event insert share the same transaction as ordinary edits.
+func (s *TaskService) AddNote(ctx context.Context, id string, version int64, kind, text, source string) (model.Task, error) {
+	if (kind != model.EventEvidence && kind != model.EventDecision) || strings.TrimSpace(text) == "" || strings.TrimSpace(source) == "" || len(text) > 5000 || len(source) > 2048 {
+		return model.Task{}, store.ErrInvalidInput
+	}
+	task, err := s.taskFor(ctx, id, store.Write)
+	if err != nil {
+		return model.Task{}, err
+	}
+	changes := map[string]model.FieldChange{"text": {To: text}, "source": {To: source}}
+	err = s.store.UpdateTask(ctx, &task, version, kind, changes)
+	return task, err
 }
 
 func (s *TaskService) ListTaskEvents(ctx context.Context, id string) ([]model.TaskEvent, error) {

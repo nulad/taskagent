@@ -162,6 +162,20 @@ backlog, todo, in-progress, review, done, closed
 
 See [cli/README.md](cli/README.md) for CLI packaging, development installation, and shell completion details.
 
+## MCP access
+
+The same server accepts stateless Streamable HTTP at `/mcp`. Point each client at the same HTTPS endpoint and send its own `X-API-Key` header on every request. Use separate non-admin accounts for the runner, orb and coordinator so history identifies each writer. Store keys in the client's secret settings. No separate MCP database or background process is needed.
+
+Readers can use `list_projects`, `search_tasks`, `get_task` and `task_history`. Search matches literal text in titles and descriptions, including closed tasks. Filter by `project_id` or `status` and page with `limit` (default 50, maximum 100) and `offset`.
+
+Writers can use `create_task` to add a backlog task. For `claim_task`, `update_task` and `record_note`, send the `id` and `version` from `get_task`. After a conflict, review the latest task and history before retrying.
+
+- A claim records the authenticated user as owner without locking edits or moving the task. Another writer cannot take over a claim. Transferring a task to another project clears ownership.
+- Updates change only the supplied title, description, tags or status.
+- Notes append `kind` (`decision` or `evidence`), `text` (up to 5,000 bytes) and `source` (up to 2,048 bytes) to history. Sources are references, not copied files. Repeating a note with a new version adds another entry.
+
+Run `go test ./internal/handler -run TestMCPHandoff -count=1` to exercise the tools against a temporary server and synthetic projects without registering a remote connection.
+
 ## HTTP API
 
 All routes except `GET /health` require an API key in the `X-API-Key` header.

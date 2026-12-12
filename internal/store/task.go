@@ -30,6 +30,7 @@ func (s *Store) CreateTask(ctx context.Context, task *model.Task) error {
 
 	currTimestamp := time.Now().UTC().Format(time.RFC3339)
 	task.ID = uuid.New().String()
+	task.Owner = ""
 	task.CreatedAt = currTimestamp
 	task.UpdatedAt = currTimestamp
 	if task.Status == "" {
@@ -125,6 +126,7 @@ func (s *Store) GetTask(ctx context.Context, id string) (model.Task, error) {
 			COALESCE(t.description, ''),
 			s.name,
 			COALESCE(t.tags, '[]'),
+			COALESCE(t.owner, ''),
 			t.version,
 			t.created_at,
 			COALESCE(t.updated_at, '')
@@ -141,6 +143,7 @@ func (s *Store) GetTask(ctx context.Context, id string) (model.Task, error) {
 		&task.Description,
 		&task.Status,
 		&tagsJSON,
+		&task.Owner,
 		&task.Version,
 		&task.CreatedAt,
 		&task.UpdatedAt,
@@ -172,6 +175,7 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 			COALESCE(t.description, ''),
 			s.name,
 			COALESCE(t.tags, '[]'),
+			COALESCE(t.owner, ''),
 			t.version,
 			t.created_at,
 			COALESCE(t.updated_at, '')
@@ -190,6 +194,10 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 		conditions = append(conditions, "t.project_uuid = ?")
 		args = append(args, *filter.ProjectID)
 	}
+	if filter.Query != "" {
+		conditions = append(conditions, `(instr(lower(t.name), lower(?)) > 0 OR instr(lower(t.description), lower(?)) > 0)`)
+		args = append(args, filter.Query, filter.Query)
+	}
 
 	if filter.Status != nil {
 		conditions = append(conditions, "s.name = ?")
@@ -200,7 +208,7 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
 
-	query += " ORDER BY t.created_at DESC"
+	query += " ORDER BY t.created_at DESC, t.uuid"
 
 	if filter.Limit > 0 {
 		query += " LIMIT ?"
@@ -214,7 +222,7 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 
 	rows, err := s.DB.QueryContext(ctx, query, args...)
 	if err != nil {
-		logging.LogWithError(ctx, s.logger, "failed to list tasks", err, slog.Any("filter", filter))
+		logging.LogWithError(ctx, s.logger, "failed to list tasks", err)
 		return nil, err
 	}
 	defer rows.Close()
@@ -230,6 +238,7 @@ func (s *Store) ListTasks(ctx context.Context, filter model.TaskFilter) ([]model
 			&task.Description,
 			&task.Status,
 			&tagsJSON,
+			&task.Owner,
 			&task.Version,
 			&task.CreatedAt,
 			&task.UpdatedAt,
@@ -292,6 +301,7 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 			description = ?,
 			status_id = (SELECT id FROM statuses WHERE name = ?),
 			tags = ?,
+			owner = NULLIF(?, ''),
 			version = version + 1,
 			updated_at = ?
 		WHERE uuid = ? AND version = ?
@@ -305,6 +315,7 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 		task.Description,
 		task.Status,
 		string(tagsJSON),
+		task.Owner,
 		currTimestamp,
 		task.ID,
 		expectedVersion,
