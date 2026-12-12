@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import Callable
-from typing import TypeVar
+from typing import TextIO, TypeVar
 
 import click
 
@@ -396,6 +397,51 @@ def move(task_id: str, status: str, expect_version: int | None) -> None:
     client = TaskAgentClient(config.server, config.api_key, config.timeout)
     result = client.request("PATCH", f"/tasks/{task_id}/move", json=payload)
     print_json(result)
+
+
+@main.command()
+@click.argument("task_id")
+@click.option("--expect-version", required=True, type=click.IntRange(min=1))
+def claim(task_id: str, expect_version: int) -> None:
+    """Claim an unowned task as the current user."""
+    from taskagent_cli.api import TaskAgentClient
+    from taskagent_cli.config import load_config, require_auth_config
+
+    config = load_config()
+    require_auth_config(config)
+    client = TaskAgentClient(config.server, config.api_key, config.timeout)
+    print_json(
+        client.request(
+            "POST", f"/tasks/{task_id}/claim", json={"version": expect_version}
+        )
+    )
+
+
+@main.command()
+@click.argument("task_id")
+@click.option(
+    "--file",
+    "change",
+    type=click.File("r"),
+    help="Apply JSON containing version and either plan or record. Use - for stdin.",
+)
+def handoff(task_id: str, change: TextIO | None) -> None:
+    """Read the handoff, replace its plan or append a keyed record."""
+    from taskagent_cli.api import TaskAgentClient
+    from taskagent_cli.config import load_config, require_auth_config
+
+    config = load_config()
+    require_auth_config(config)
+    client = TaskAgentClient(config.server, config.api_key, config.timeout)
+    path = f"/tasks/{task_id}/handoff"
+    if change is None:
+        print_json(client.request("GET", path))
+        return
+    try:
+        payload = json.load(change)
+    except json.JSONDecodeError as exc:
+        raise click.BadParameter(str(exc), param_hint="--file") from exc
+    print_json(client.request("PUT", path, json=payload))
 
 
 @main.command()

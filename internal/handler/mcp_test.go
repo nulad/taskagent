@@ -46,7 +46,7 @@ func TestMCPHandoff(t *testing.T) {
 	grant("orb", "read")
 	a, b := runner.connectMCP(t), orb.connectMCP(t)
 	tools, err := b.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 8 {
+	if err != nil || len(tools.Tools) != 10 {
 		t.Fatalf("tool discovery: %v %v", tools, err)
 	}
 	call := func(c *mcp.ClientSession, name string, input args, wantError string, out any) {
@@ -79,6 +79,7 @@ func TestMCPHandoff(t *testing.T) {
 		t.Fatal(page)
 	}
 	ref := args{"id": task.ID, "version": 1}
+	call(b, "update_handoff", args{"id": task.ID, "version": 1, "plan": args{"acceptance": "check"}}, "permission denied", nil)
 	call(b, "claim_task", ref, "permission denied", nil)
 	grant("orb", "write")
 	call(a, "claim_task", ref, "", &task)
@@ -110,7 +111,24 @@ func TestMCPHandoff(t *testing.T) {
 	if len(events) != 6 || events[1].Action != "claimed" || events[3].ActorName != "orb" || events[3].Action != "decision" || events[3].Changes["source"].To != "message:123" || events[4].Action != "evidence" || events[4].Changes["text"].To != "passed" {
 		t.Fatal(events)
 	}
+	source := args{"key": "recording:01:22", "kind": "source", "date": "2026-12-08", "locator": "01:22", "format": "original", "source": "recording:1", "text": "Check output"}
+	input := args{"id": task.ID, "version": 6, "record": source}
+	call(a, "update_handoff", input, "", nil)
+	call(b, "update_handoff", input, "", nil)
+	source["text"] = "Changed"
+	call(b, "update_handoff", input, "already used", nil)
+	var handoff model.Handoff
+	call(b, "get_handoff", args{"id": task.ID}, "", &handoff)
+	if handoff.Task.Version != 7 || len(handoff.Records) != 1 || handoff.Records[0].Text != "Check output" {
+		t.Fatal(handoff)
+	}
 	admin.doJSONRequest(t, "PUT", "/tasks/"+task.ID, args{"project_id": hidden.ID}, 200, nil)
+	call(b, "get_handoff", args{"id": task.ID}, "not found", nil)
+	var transferred model.Handoff
+	admin.doJSONRequest(t, "GET", "/tasks/"+task.ID+"/handoff", nil, 200, &transferred)
+	if len(transferred.Records) != 0 {
+		t.Fatal("records crossed project boundary")
+	}
 	var moved model.Task
 	admin.doJSONRequest(t, "GET", "/tasks/"+task.ID, nil, 200, &moved)
 	if moved.Owner != "" {

@@ -9,6 +9,40 @@ from taskagent_cli.cli import main
 from taskagent_cli.config import Config
 
 
+def test_handoff_commands() -> None:
+    runner = CliRunner()
+    with (
+        patch("taskagent_cli.api.TaskAgentClient") as client,
+        patch("taskagent_cli.config.load_config") as load,
+    ):
+        load.return_value = Config(
+            server="http://localhost:8080",
+            api_key="test-key",
+            timeout=10,
+            home=Path.home(),
+        )
+        request = client.return_value.request
+        request.return_value = {"version": 3}
+        assert (
+            runner.invoke(main, ["claim", "abc", "--expect-version", "2"]).exit_code
+            == 0
+        )
+        request.assert_called_with("POST", "/tasks/abc/claim", json={"version": 2})
+        assert runner.invoke(main, ["handoff", "abc"]).exit_code == 0
+        request.assert_called_with("GET", "/tasks/abc/handoff")
+        result = runner.invoke(
+            main,
+            ["handoff", "abc", "--file", "-"],
+            input='{"version":3,"plan":{"acceptance":"check"}}',
+        )
+        assert result.exit_code == 0
+        request.assert_called_with(
+            "PUT",
+            "/tasks/abc/handoff",
+            json={"version": 3, "plan": {"acceptance": "check"}},
+        )
+
+
 def test_login_command() -> None:
     """Test login command."""
     runner = CliRunner()

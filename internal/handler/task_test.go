@@ -173,7 +173,7 @@ func TestTaskHandler(t *testing.T) {
 			},
 			body: func() any {
 				return map[string]string{
-					"description": strings.Repeat("x", 5001),
+					"description": strings.Repeat("x", 65537),
 				}
 			}(),
 			setup: func(t *testing.T, s *store.Store, body any) *taskHandlerSeed {
@@ -285,7 +285,7 @@ func TestTaskHandler(t *testing.T) {
 			},
 			body: func() any {
 				return map[string]string{
-					"description": strings.Repeat("x", 5001),
+					"description": strings.Repeat("x", 65537),
 				}
 			}(),
 			setup: func(t *testing.T, s *store.Store, body any) *taskHandlerSeed {

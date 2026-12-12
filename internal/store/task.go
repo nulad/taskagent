@@ -341,6 +341,23 @@ func (s *Store) UpdateTask(ctx context.Context, task *model.Task, expectedVersio
 		return ErrConflict
 	}
 
+	if _, moving := changes["project_id"]; moving {
+		if err := checkDependents(ctx, tx, task.ID); err != nil {
+			return err
+		}
+		var plan string
+		if err := tx.QueryRowContext(ctx, `SELECT plan FROM tasks WHERE uuid=?`, task.ID).Scan(&plan); err != nil {
+			return err
+		}
+		if plan != "{}" {
+			return ErrLinked
+		}
+	}
+	if change, ok := changes["plan"]; ok {
+		if err := savePlan(ctx, tx, task, change.To); err != nil {
+			return err
+		}
+	}
 	task.Version = expectedVersion + 1
 	task.UpdatedAt = currTimestamp
 	if err := insertTaskEvent(ctx, tx, task.ID, task.ProjectID, task.Version, action, changes, currTimestamp); err != nil {
@@ -378,6 +395,9 @@ func (s *Store) DeleteTask(ctx context.Context, id string) error {
 		return err
 	}
 
+	if err := checkDependents(ctx, tx, id); err != nil {
+		return err
+	}
 	currTimestamp := time.Now().UTC().Format(time.RFC3339)
 	if err := insertTaskEvent(ctx, tx, id, project, version+1, model.EventDeleted, nil, currTimestamp); err != nil {
 		logging.LogWithError(ctx, s.logger, "failed to record task event", err, slog.String("task_id", id))

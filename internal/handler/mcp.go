@@ -14,6 +14,10 @@ import (
 type taskRef struct {
 	ID string `json:"id"`
 }
+type handoffInput struct {
+	taskRef
+	model.HandoffChange
+}
 type taskRevision struct {
 	ID      string `json:"id"`
 	Version int64  `json:"version" jsonschema:"Current version from get_task"`
@@ -96,7 +100,11 @@ func NewMCPHandler(projects *service.ProjectService, tasks *service.TaskService)
 		}
 		return tasks.UpdateTask(ctx, in.ID, patch)
 	})
-	addTool(server, "record_note", "Append evidence or a decision with its source to task_history. Returns the updated task version. Each successful call adds a new entry.", func(ctx context.Context, in noteInput) (model.Task, error) {
+	addTool(server, "get_handoff", "Read the task, current plan, tasks it blocks and chronological records. Check approval target and proof candidate, stage and scenario separately. Missing proof is unknown, even on a done task.", func(ctx context.Context, in taskRef) (model.Handoff, error) { return tasks.GetHandoff(ctx, in.ID) })
+	addTool(server, "update_handoff", "Use task.version from get_handoff. Supply either the full replacement plan (pair blocker with follow_up_by) or one record. Sources need date, locator and format. Decisions need by. Approvals need by, stage, target, result and a candidate for release. Proof needs stage, candidate, scenario and result. Exact record retries are safe. Returns the task.", func(ctx context.Context, in handoffInput) (model.Task, error) {
+		return tasks.UpdateHandoff(ctx, in.ID, in.HandoffChange)
+	})
+	addTool(server, "record_note", "Append a free-form note to task_history only. Use update_handoff for deduplicated sources, decisions, approvals and proof. Each successful note adds a new entry.", func(ctx context.Context, in noteInput) (model.Task, error) {
 		return tasks.AddNote(ctx, in.ID, in.Version, in.Kind, in.Text, in.Source)
 	})
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 1 << 20})
@@ -119,6 +127,8 @@ func addTool[In, Out any](server *mcp.Server, name, description string, call fun
 			err = store.ErrInvalidInput
 		case errors.Is(err, service.ErrClaimed):
 			err = service.ErrClaimed
+		case errors.Is(err, service.ErrRecordKey):
+			err = service.ErrRecordKey
 		default:
 			err = errors.New("taskagent request failed")
 		}

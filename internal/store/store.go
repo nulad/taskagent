@@ -28,7 +28,8 @@ func NewStore(dbPath string, logger *slog.Logger) (*Store, error) {
 	if strings.Contains(dsn, "?") {
 		sep = "&"
 	}
-	dsn += sep + "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
+	// Let a competing writer commit before evaluating the version guard.
+	dsn += sep + "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
 
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

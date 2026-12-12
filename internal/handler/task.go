@@ -27,7 +27,48 @@ func RegisterTaskRoutes(mux *http.ServeMux, handler *TaskHandler) {
 	mux.HandleFunc("PATCH /tasks/{id}/move", handler.handleMove)
 	mux.HandleFunc("DELETE /tasks/{id}", handler.handleDelete)
 	mux.HandleFunc("GET /tasks/{id}/history", handler.handleHistory)
+	mux.HandleFunc("GET /tasks/{id}/handoff", handler.handleHandoff)
+	mux.HandleFunc("PUT /tasks/{id}/handoff", handler.handleHandoff)
+	mux.HandleFunc("POST /tasks/{id}/claim", handler.handleClaim)
 	mux.HandleFunc("GET /tasks", handler.handleList)
+}
+
+func (h *TaskHandler) handleHandoff(w http.ResponseWriter, r *http.Request) {
+	id := pathParam(r, "id")
+	var result any
+	var err error
+	if r.Method == http.MethodPut {
+		var change model.HandoffChange
+		if readJSON(r, &change) != nil {
+			writeError(w, http.StatusBadRequest, "invalid handoff")
+			return
+		}
+		result, err = h.service.UpdateHandoff(r.Context(), id, change)
+	} else {
+		result, err = h.service.GetHandoff(r.Context(), id)
+	}
+	if err != nil {
+		h.writeTaskWriteError(w, r, id, err, "failed to process handoff")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *TaskHandler) handleClaim(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Version int64 `json:"version"`
+	}
+	if readJSON(r, &in) != nil || in.Version < 1 {
+		writeError(w, http.StatusBadRequest, "positive version required")
+		return
+	}
+	id := pathParam(r, "id")
+	task, err := h.service.ClaimTask(r.Context(), id, in.Version)
+	if err != nil {
+		h.writeTaskWriteError(w, r, id, err, "failed to claim task")
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
 }
 
 func (h *TaskHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
@@ -169,6 +210,8 @@ func (h *TaskHandler) writeTaskWriteError(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "task not found")
 	case errors.Is(err, store.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid task data")
+	case errors.Is(err, service.ErrRecordKey), errors.Is(err, service.ErrClaimed), errors.Is(err, store.ErrLinked):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrConflict):
 		current, getErr := h.service.GetTask(r.Context(), taskID)
 		if getErr != nil {
@@ -219,7 +262,7 @@ func (h *TaskHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 
 const (
 	maxTitleLen  = 500
-	maxDescLen   = 5000
+	maxDescLen   = 65536
 	maxTagsCount = 20
 )
 
@@ -240,7 +283,7 @@ func validateTaskCreate(t *model.Task) *validationErrors {
 		verrs.add("title", "must be at most 500 characters")
 	}
 	if len(t.Description) > maxDescLen {
-		verrs.add("description", "must be at most 5000 characters")
+		verrs.add("description", "must be at most 65536 bytes")
 	}
 	if len(t.Tags) > maxTagsCount {
 		verrs.add("tags", "must be at most 20 items")
@@ -270,7 +313,7 @@ func validateTaskUpdate(p *model.TaskPatch) *validationErrors {
 		}
 	}
 	if p.Description != nil && len(*p.Description) > maxDescLen {
-		verrs.add("description", "must be at most 5000 characters")
+		verrs.add("description", "must be at most 65536 bytes")
 	}
 	if p.Tags != nil && len(*p.Tags) > maxTagsCount {
 		verrs.add("tags", "must be at most 20 items")

@@ -176,6 +176,38 @@ Writers can use `create_task` to add a backlog task. For `claim_task`, `update_t
 
 Run `go test ./internal/handler -run TestMCPHandoff -count=1` to exercise the tools against a temporary server and synthetic projects without registering a remote connection.
 
+## Handing off a task
+
+Use `get_handoff` or `taskagent handoff <id>` to read the task (including its owner and version), plan, tasks it blocks and chronological records. Use the task description for the goal (up to 65,536 bytes). Check `taskagent history <id>` for the account and timestamp behind each change, including free-form notes.
+
+Example with a new synthetic task at version 1:
+
+```bash
+taskagent claim "$id" --expect-version 1
+taskagent handoff "$id" --file - <<'JSON'
+{"version":2,"plan":{"thread":"thread:demo","acceptance":"Totals match the fixture","blocker":"Waiting for sample data","follow_up_by":"reviewer"}}
+JSON
+taskagent handoff "$id" --file - <<'JSON'
+{"version":3,"record":{"key":"demo:01:22","kind":"source","date":"2026-12-08","locator":"01:22","format":"original","source":"recording:demo","text":"Check export totals"}}
+JSON
+taskagent handoff "$id"
+```
+
+`update_handoff` takes the same JSON plus `id`. Send the latest `task.version` and exactly one of `plan` or `record`. A successful write returns the task. On conflict, re-read the handoff before editing.
+
+**A plan replaces the entire previous plan.** Copy fields you want to keep. Pair a `blocker` with `follow_up_by`. Set `depends_on` to an array of prerequisite task IDs in the same project. The reverse `blocks` list is automatic. Cycles are rejected. Remove incoming dependencies before deleting or transferring a task. Transfers also require clearing the plan (`{}`) and leave records in their original project.
+
+**Records are append-only.** Supply a stable `key`, `kind`, `text` and durable `source` reference. Replaying the same item on the same task in the same project leaves the version unchanged. Changing its contents under that key returns a conflict. Use a new key for a correction and cite the earlier decision. Keep restricted files at their authorized location.
+
+| Kind | Additional fields |
+| --- | --- |
+| `source` | `date` (YYYY-MM-DD), `locator` (timestamp, message ID or page), `format` (`original` or `transcript`) |
+| `decision` | `by` names the human who decided. Use the human message as `source`. |
+| `approval` | `by`, `target`, `stage` (`implementation` or `release`), `result` (`granted` or `revoked`). Release also requires a specific `candidate`. |
+| `proof` | `candidate`, `scenario`, `stage` (`local`, `main`, `dev` or `partner-uat`), `result` (`passed` or `failed`) |
+
+Approvals document human decisions. TaskAgent does not authenticate the cited person or authorize a deployment. Read the latest applicable decision for the exact scope. `done` implies no approval or proof, and a result for one candidate or scenario says nothing about another.
+
 ## HTTP API
 
 All routes except `GET /health` require an API key in the `X-API-Key` header.
@@ -201,6 +233,9 @@ Core endpoints:
 | `PATCH` | `/tasks/{id}/move` | Move a task to another status; optional `version` |
 | `DELETE` | `/tasks/{id}` | Delete a task |
 | `GET` | `/tasks/{id}/history` | List who changed the task, when, and what changed |
+| `POST` | `/tasks/{id}/claim` | Claim as the authenticated user; requires `version` |
+| `GET` | `/tasks/{id}/handoff` | Read task, plan, reverse dependencies and records |
+| `PUT` | `/tasks/{id}/handoff` | Replace plan or append one record; requires `version` |
 | `GET` | `/auth/me` | Show the current key's metadata and user (`taskagent whoami` returns one object) |
 | `POST` | `/auth/users` | Create a non-admin user (server admin) |
 | `GET` | `/auth/keys` | List key metadata (server admin) |
